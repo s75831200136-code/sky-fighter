@@ -1,8 +1,8 @@
 /* 天際戰機：玩法主程式（ES module）
    建立並更新 window.G（規格見 交接.md），載入 畫面3D.js；失敗時改用內建 2D 備用畫面。 */
-import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270101200243';
-import { 音效 } from './音效.js?v=20270101200243';
-import { 成長, 強化卡, 搭配, 卡 as 卡表, 難度表 } from './成長.js?v=20270101200243';
+import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270101210848';
+import { 音效 } from './音效.js?v=20270101210848';
+import { 成長, 強化卡, 搭配, 卡 as 卡表, 難度表 } from './成長.js?v=20270101210848';
 
 const FW = 720, FH = 960, DT = 1 / 60, MAX_EB = 220, MAX_PB = 320;
 const qs = new URLSearchParams(location.search);
@@ -441,7 +441,7 @@ function killEnemy(i, byPlayer) {
   addScore(e.sc * (e.type === 'boss' ? G.stage + 1 : 1));
   const size = { drone: 1, interceptor: 2, felon: 2, boat: 2, gunship: 3, warship: 2, boss: 3 }[e.type];
   ev({ type: 'explode', x: e.x, y: e.y, size, sea: e.sea || undefined });
-  音效.boom(size);
+  音效.boom(size, e.x);
   if (e.type !== 'drone' && e.type !== 'boss') { S.splash++; radio('SPLASH ' + (['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'TEN'][S.splash - 1] || S.splash) + '・' + nameOf(e.type) + (e.sea ? (lv().陸地 ? ' 擊毀' : ' 擊沉') : ' 擊落')); }
   if (e.type !== 'boss') {
     const L = S.cards.boom | 0; if (L && S.booms.length < 40) S.booms.push({ x: e.x, y: e.y, r: (70 + 20 * L) * (S.cards.burn && e.burn > 0 ? 2 : 1), d: 4 + 4 * L });
@@ -1491,7 +1491,7 @@ function setProgress(p) {
 const within = (p, ms, msg) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error(msg), { hang: true })), ms); })]).finally(() => clearTimeout(t)); };
 /* 網路不穩時重試 3 次（每次最多等 15 秒）；明確失敗才自動重新整理一次，都不行才改 2D */
 async function load3D() {
-  const src = './畫面3D.js?v=20270101200243', KEY = 'sky_reload';
+  const src = './畫面3D.js?v=20270101210848', KEY = 'sky_reload';
   for (let i = 0; ; i++) {
     try {
       const m = await within(import(src + (i ? (src.includes('?') ? '&' : '?') + 'r=' + i : '')), 15000, '3D 模組沒有回應');

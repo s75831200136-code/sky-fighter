@@ -357,7 +357,7 @@ void main(){
   });
 }
 async function loadCloudAtlas() {
-  try { const url = new URL('圖/雲圖集.webp?v=20270101200243', BASE).href; let tx; for (let i = 0; !tx; i++) { try { tx = await new THREE.TextureLoader().loadAsync(url); } catch (e) { if (i >= 3) throw e; await new Promise(r => setTimeout(r, 500 * (i + 1))); } } tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 2; return tx; }
+  try { const url = new URL('圖/雲圖集.webp?v=20270101210848', BASE).href; let tx; for (let i = 0; !tx; i++) { try { tx = await new THREE.TextureLoader().loadAsync(url); } catch (e) { if (i >= 3) throw e; await new Promise(r => setTimeout(r, 500 * (i + 1))); } } tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 2; return tx; }
   catch (e) { /* 備用：程式畫的柔邊圓（載入失敗例外） */
     console.warn('[畫面3D] 雲圖集載入失敗，改用備用圓形', e?.message || e);
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128; const g = cv.getContext('2d');
@@ -382,7 +382,7 @@ function seamless(img) {
 async function loadLand() { /* 沙地、雪地貼圖：由 Tripo 地形模型正上方算圖而來 */
   const one = async (i, f) => { for (let k = 0; k < 3; k++) { try { const t0 = await new THREE.TextureLoader().loadAsync(new URL(f, BASE).href); const t = seamless(t0.image) || t0;
       t.wrapS = t.wrapT = t === t0 ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true; landTex[i] = t; return; } catch (e) { await new Promise(r => setTimeout(r, 400 * (k + 1))); } } console.warn('[畫面3D] 地面貼圖載入失敗：' + f); };
-  await Promise.all([one(1, '圖/沙地.webp?v=20270101200243'), one(2, '圖/雪地.webp?v=20270101200243')]);
+  await Promise.all([one(1, '圖/沙地.webp?v=20270101210848'), one(2, '圖/雪地.webp?v=20270101210848')]);
 }
 /* 依三角形重心 z 把模型拆成前後兩份（螺旋槳前後排葉片） */
 function splitPart(part, zCut) {
@@ -506,7 +506,7 @@ async function loadParts(onProgress) {
   const names = Object.keys(MODEL); let done = 0;
   await Promise.all(names.map(async n => {
     try {
-      let gl, err; for (let k = 0; k < 3 && !gl; k++) { try { gl = await loader.loadAsync(new URL('模型/' + n + '.glb?v=20270101200243', BASE).href); } catch (e) { err = e; await new Promise(r => setTimeout(r, 300 + k * 500)); } }
+      let gl, err; for (let k = 0; k < 3 && !gl; k++) { try { gl = await loader.loadAsync(new URL('模型/' + n + '.glb?v=20270101210848', BASE).href); } catch (e) { err = e; await new Promise(r => setTimeout(r, 300 + k * 500)); } }
       if (!gl) throw err;
       let mesh = null; gl.scene.updateMatrixWorld(true); gl.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
       if (!mesh) throw new Error('沒有網格');

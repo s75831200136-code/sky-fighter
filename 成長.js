@@ -2,7 +2,7 @@
    存檔單一鍵 sky-fighter-save（測試模式 sky-fighter-test-save），JSON，v: 3。
    同時只有一個分頁能寫入：用 Web Locks（sky-fighter-owner）當唯一裁判，BroadcastChannel 交接；
    拿到鎖的分頁才可寫入、購買、出擊。沒有 Web Locks 的瀏覽器退回 localStorage 的擁有者鍵。 */
-import { 機型, 塗裝 as 基本塗裝 } from './關卡.js?v=20270101200243';
+import { 機型, 塗裝 as 基本塗裝 } from './關卡.js?v=20270101210848';
 
 const TEST = new URLSearchParams(location.search).has('test'); /* 和 遊戲.js 用同一種判斷 */
 const PRE = TEST ? 'sky-fighter-test-' : 'sky-fighter-';
