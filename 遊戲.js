@@ -1,7 +1,7 @@
 /* 天際戰機：玩法主程式（ES module）
    建立並更新 window.G（規格見 交接.md），載入 畫面3D.js；失敗時改用內建 2D 備用畫面。 */
-import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270101152221';
-import { 音效 } from './音效.js?v=20270101152221';
+import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270101162527';
+import { 音效 } from './音效.js?v=20270101162527';
 
 const FW = 720, FH = 960, DT = 1 / 60, MAX_EB = 220, MAX_PB = 320;
 const qs = new URLSearchParams(location.search);
@@ -57,10 +57,22 @@ const lv = () => 關卡[G.stage];
 const jet = () => 機型[G.player.jet];
 const mult = () => Math.min(8, 1 + Math.floor(S.combo / 8));
 
+/* 場地外的東西只要還看得到就繼續飛，飛出螢幕才移除（手機直向螢幕比場地長很多） */
+function seen(x, y, m = 40) { const q = toScreen(x, y); return q[0] > -m && q[0] < vw + m && q[1] > -m && q[1] < vh + m; }
+/* 座機最低可到的場地 y：依目前鏡頭每步重算（不可快取：進關第一格還是標題鏡頭），機身剛好留在螢幕底部 */
+let yMax = 910;
+function playerYMax() {
+  let a = 910, b = 1600; const lim = vh - 52;
+  for (let i = 0; i < 12; i++) { const m = (a + b) / 2; if (toScreen(0, m)[1] < lim) a = m; else b = m; }
+  return yMax = a;
+}
+const inField = b => b.y > -60 && b.y < yMax + 100 && Math.abs(b.x) < 400;
 /* ───────── 敵彈 ───────── */
 const EB_R = { orb: 7, needle: 4.5, big: 12 };
 function shoot(type, x, y, ang, spd) {
-  if (G.eBullets.length >= MAX_EB) return;
+  if (G.eBullets.length >= 300) return;
+  let n = 0; for (const b of G.eBullets) if (inField(b)) n++;
+  if (n >= MAX_EB) return; /* 上限只算場地內的，場外的不影響彈幕 */
   const b = EB.get(); b.type = type; b.x = x; b.y = y; b.r = EB_R[type];
   b.vx = Math.cos(ang) * spd; b.vy = Math.sin(ang) * spd;
 }
@@ -145,7 +157,7 @@ function updEnemy(e, dt) {
         e.y = -40 - Math.abs(off) * 0.7 + 150 * a;
       }
       if (e.fireAt && a >= e.fireAt) { e.fireAt = 0; if (canFire(e)) shoot('orb', e.x, e.y, aimAt(e.x, e.y), 150 * d.彈速); }
-      if (a > 1 && (e.y > 1020 || Math.abs(e.x) > 470)) return false;
+      if (a > 1 && (e.y > 1020 || Math.abs(e.x) > 470) && !seen(e.x, e.y, 60)) return false;
       break;
     }
     case 'interceptor': {
@@ -156,7 +168,7 @@ function updEnemy(e, dt) {
         const s = 500 + Math.min(200, (e.age - e.warn) * 300);
         e.x += e.dx * s * dt; e.y += e.dy * s * dt;
         if (!e.fired && e.y > 150) { e.fired = true; if (canFire(e)) fan('needle', e.x, e.y + 20, 3, aimAt(e.x, e.y), 0.22, 270 * d.彈速); }
-        if (e.y > 1040) return false;
+        if (e.y > 1040 && !seen(e.x, e.y, 80)) return false;
       }
       break;
     }
@@ -166,7 +178,7 @@ function updEnemy(e, dt) {
       else { e.x = e.x0 + 90 * Math.sin((a - 3) * 0.5); if (a > 17) e.y += 55 * dt; }
       e.t1 -= dt;
       if (a > 2.5 && e.t1 <= 0) { e.t1 = 2.6 / d.射速; if (canFire(e)) fan('orb', e.x, e.y + 40, 7, aimAt(e.x, e.y), 0.17, 130 * d.彈速); }
-      if (e.y > 1100) return false;
+      if (e.y > 1100 && !seen(e.x, e.y, 140)) return false;
       break;
     }
     case 'warship': {
@@ -176,7 +188,7 @@ function updEnemy(e, dt) {
         e.t1 = 2.6 / d.射速;
         if (canFire(e)) { const a = aimAt(e.x, e.y); if (G.stage === 0) shoot('big', e.x, e.y, a, 120 * d.彈速); else fan('big', e.x, e.y, 2, a, 0.2, 120 * d.彈速); }
       }
-      if (e.y > 1100) return false;
+      if (e.y > 1100 && !seen(e.x, e.y, 160)) return false;
       return true; /* 船頭方向固定，不由位移推算 */
     }
     case 'boss': updBoss(e, dt); return true;
@@ -272,7 +284,7 @@ function setTimeoutGame(t, fn) { timers.push({ t, fn }); }
 
 function drop(type, x, y) { const it = IT.get(); it.type = type; it.x = clamp(x, -330, 330); it.y = y; it.age = 0; }
 function addScore(n) { const v = Math.round(n * mult()); S.score += v; return v; } /* 回傳含連擊倍率的實得分數 */
-function clearEB(score) { if (score) addScore(G.eBullets.length * 10 / mult()); EB.clear(); }
+function clearEB(score) { if (score) addScore(G.eBullets.filter(inField).length * 10 / mult()); EB.clear(); }
 
 /* ───────── 玩家 ───────── */
 const SHOTS = [null,
@@ -294,7 +306,10 @@ function updPlayer(dt) {
   p.x += kx * J.移速 * dt + S.dragDX; p.y += ky * J.移速 * dt + S.dragDY;
   S.dragDX = S.dragDY = 0;
   if (S.bot) botMove(dt);
-  p.x = clamp(p.x, -340, 340); p.y = clamp(p.y, 150, 910);
+  p.y = clamp(p.y, 150, playerYMax());
+  /* 越靠近鏡頭畫面越窄：左右也以機身留在螢幕內為準 */
+  const ex = toScreen(340, p.y)[0] - vw / 2, xm = ex > 1 ? Math.min(340, 340 * (vw / 2 - 24) / ex) : 340;
+  p.x = clamp(p.x, -xm, xm);
   p.vx += ((p.x - ox) / dt - p.vx) * Math.min(1, dt * 10);
 
   if (S.result || S.bossDone) return;
@@ -306,7 +321,7 @@ function updPlayer(dt) {
       if (G.pBullets.length >= MAX_PB) break;
       const b = PB.get(), aa = a * J.彈幅;
       b.type = 'shot'; b.x = p.x + dx * (0.6 + 0.4 * J.彈幅); b.y = p.y - 26;
-      b.vx = Math.sin(aa) * 1150; b.vy = -Math.cos(aa) * 1150; b.dmg = J.機砲傷害; b.tgt = null; b.life = 1.2;
+      b.vx = Math.sin(aa) * 1150; b.vy = -Math.cos(aa) * 1150; b.dmg = J.機砲傷害; b.tgt = null; b.life = 4;
     }
     音效.shot();
   }
@@ -318,7 +333,7 @@ function updPlayer(dt) {
       for (const s of [-1, 1]) {
         if (G.pBullets.length >= MAX_PB) break;
         const b = PB.get(); b.type = 'missile'; b.x = p.x + s * 20; b.y = p.y + 4;
-        b.vx = s * 160; b.vy = -160; b.dmg = J.飛彈傷害; b.tgt = null; b.life = 3;
+        b.vx = s * 160; b.vy = -160; b.dmg = J.飛彈傷害; b.tgt = null; b.life = 5;
       }
       音效.missile();
       if (G.t - S.foxT > 7) { S.foxT = G.t; radio('FOX THREE'); }
@@ -328,7 +343,7 @@ function updPlayer(dt) {
 function nearestTarget(b) {
   let best = null, bd = 1e9;
   for (const e of G.enemies) {
-    if (e.inv || e.age < 0 || e.y < -30 || e.y > 980 || (e.type === 'interceptor' && e.phase === 0)) continue;
+    if (e.inv || e.age < 0 || e.y < -30 || e.y > yMax + 70 || Math.abs(e.x) > 470 || (e.type === 'interceptor' && e.phase === 0)) continue;
     const d = (e.x - b.x) ** 2 + (e.y - b.y) ** 2 * 1.4;
     if (d < bd) { bd = d; best = e; }
   }
@@ -366,7 +381,7 @@ function useBomb() {
   clearEB(true);
   for (let i = G.enemies.length - 1; i >= 0; i--) {
     const e = G.enemies[i];
-    if (e.inv || e.age < 0 || e.y < -40 || e.y > 1000) continue;
+    if (e.inv || e.age < 0 || e.y < -40 || e.y > yMax + 90 || Math.abs(e.x) > 480) continue;
     e.hp -= e.type === 'boss' ? 120 : 50; e.hit = 0.15;
     if (e.hp <= 0) killEnemy(i, true);
   }
@@ -512,10 +527,10 @@ function step(dt) {
       b.vx = Math.cos(ang) * sp; b.vy = Math.sin(ang) * sp;
     }
     b.x += b.vx * dt; b.y += b.vy * dt;
-    if (b.life <= 0 || b.y < -60 || b.y > 1020 || Math.abs(b.x) > 420) { PB.kill(i); continue; }
+    if (b.life <= 0 || ((b.y < -60 || b.y > 1020 || Math.abs(b.x) > 420) && !seen(b.x, b.y))) { PB.kill(i); continue; }
     for (let j = G.enemies.length - 1; j >= 0; j--) {
       const e = G.enemies[j];
-      if (e.age < 0 || e.y < -40 || (e.type === 'interceptor' && e.phase === 0)) continue;
+      if (e.age < 0 || e.y < -40 || e.y > yMax + 130 || Math.abs(e.x) > 480 || (e.type === 'interceptor' && e.phase === 0)) continue;
       const rr = e.r + (b.type === 'missile' ? 8 : 4);
       if ((e.x - b.x) ** 2 + (e.y - b.y) ** 2 < rr * rr) {
         PB.kill(i);
@@ -533,7 +548,7 @@ function step(dt) {
   for (let i = G.eBullets.length - 1; i >= 0; i--) {
     const b = G.eBullets[i];
     b.x += b.vx * dt; b.y += b.vy * dt;
-    if (b.y < -60 || b.y > 1010 || Math.abs(b.x) > 400) EB.kill(i);
+    if (!inField(b) && (b.y < -400 || !seen(b.x, b.y))) EB.kill(i);
   }
   if (p.alive && p.inv <= 0) {
     for (let i = 0; i < G.eBullets.length; i++) {
@@ -549,7 +564,7 @@ function step(dt) {
     if (p.alive && d < 120) { it.x += dx / d * 420 * dt; it.y += dy / d * 420 * dt; }
     else { it.y += 70 * dt; it.x += Math.sin(it.age * 2) * 20 * dt; }
     if (p.alive && !S.dying && d < 34) { pickup(it); IT.kill(i); continue; }
-    if (it.y > 1000) IT.kill(i);
+    if (it.y > 1000 && !seen(it.x, it.y)) IT.kill(i);
   }
 
   resolveDeath();
@@ -867,9 +882,9 @@ function drawHud() {
     hx.fillText('▼ Su-35', a[0], a[1] + 92); hx.setLineDash([10, 8]);
   }
   hx.setLineDash([]);
-  /* 2D 備用畫面：座機飛到炸彈鈕底下時，按鈕變淡，才看得到判定點 */
-  if (!R3D) {
-    const b = $('btnBomb').getBoundingClientRect(), q = toScreen(G.player.x, G.player.y), m = 24;
+  /* 座機飛到炸彈鈕底下時，按鈕變淡，才看得到判定點 */
+  {
+    const b = $('btnBomb').getBoundingClientRect(), q = toScreen(G.player.x, G.player.y), m = 30;
     const near = q[0] > b.left - m && q[0] < b.right + m && q[1] > b.top - m && q[1] < b.bottom + m;
     if (cache.bnear !== near) { cache.bnear = near; $('btnBomb').classList.toggle('near', near); }
   }
@@ -926,7 +941,7 @@ function setProgress(p) {
 const within = (p, ms, msg) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error(msg), { hang: true })), ms); })]).finally(() => clearTimeout(t)); };
 /* 網路不穩時重試 3 次（每次最多等 15 秒）；明確失敗才自動重新整理一次，都不行才改 2D */
 async function load3D() {
-  const src = './畫面3D.js?v=20270101152221', KEY = 'sky_reload';
+  const src = './畫面3D.js?v=20270101162527', KEY = 'sky_reload';
   for (let i = 0; ; i++) {
     try {
       const m = await within(import(src + (i ? (src.includes('?') ? '&' : '?') + 'r=' + i : '')), 15000, '3D 模組沒有回應');

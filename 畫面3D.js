@@ -311,7 +311,7 @@ void main(){
   });
 }
 async function loadCloudAtlas() {
-  try { const url = new URL('圖/雲圖集.webp?v=20270101152221', BASE).href; let tx; for (let i = 0; !tx; i++) { try { tx = await new THREE.TextureLoader().loadAsync(url); } catch (e) { if (i >= 3) throw e; await new Promise(r => setTimeout(r, 500 * (i + 1))); } } tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 2; return tx; }
+  try { const url = new URL('圖/雲圖集.webp?v=20270101162527', BASE).href; let tx; for (let i = 0; !tx; i++) { try { tx = await new THREE.TextureLoader().loadAsync(url); } catch (e) { if (i >= 3) throw e; await new Promise(r => setTimeout(r, 500 * (i + 1))); } } tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 2; return tx; }
   catch (e) { /* 備用：程式畫的柔邊圓（載入失敗例外） */
     console.warn('[畫面3D] 雲圖集載入失敗，改用備用圓形', e?.message || e);
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128; const g = cv.getContext('2d');
@@ -436,7 +436,7 @@ async function loadParts(onProgress) {
   const names = Object.keys(MODEL); let done = 0;
   await Promise.all(names.map(async n => {
     try {
-      let gl, err; for (let k = 0; k < 3 && !gl; k++) { try { gl = await loader.loadAsync(new URL('模型/' + n + '.glb?v=20270101152221', BASE).href); } catch (e) { err = e; await new Promise(r => setTimeout(r, 300 + k * 500)); } }
+      let gl, err; for (let k = 0; k < 3 && !gl; k++) { try { gl = await loader.loadAsync(new URL('模型/' + n + '.glb?v=20270101162527', BASE).href); } catch (e) { err = e; await new Promise(r => setTimeout(r, 300 + k * 500)); } }
       if (!gl) throw err;
       let mesh = null; gl.scene.updateMatrixWorld(true); gl.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
       if (!mesh) throw new Error('沒有網格');
@@ -535,7 +535,7 @@ function buildScene() {
   /* 子彈：永遠最上層、不被雲或爆炸擋住 */
   B.shot = new Inst(P.曳光彈, fxMaterial('TRACER', P.曳光彈.map, { depthTest: false }), 320, 20);
   B.orb = new Inst(P.砲彈, fxMaterial('BULLET', P.砲彈.map, { depthTest: false }), 300, 22);
-  B.needle = new Inst(P.敵飛彈, fxMaterial('BULLET', P.敵飛彈.map, { depthTest: false }), 80, 22);
+  B.needle = new Inst(P.敵飛彈, fxMaterial('BULLET', P.敵飛彈.map, { depthTest: false }), 200, 22);
   for (const k in B) { const v = B[k]; if (v instanceof Inst) scene.add(v.mesh); else for (const j in v) scene.add(v[j].mesh); }
 }
 
@@ -1005,24 +1005,25 @@ export function render(G, dt) {
       }
     }
     if (st.frame % 90 === 0) for (const [id, s] of st.enemy) if (st.frame - s.seen > 60) st.enemy.delete(id);
-    /* 玩家子彈 */
+    /* 玩家子彈：場地上緣外的地面往下彎，子彈補回彎曲量，直直飛到畫面頂端 */
+    const lift = z => { const d = Math.max(0, U.uBendZ.value - z); return U.uBend.value * d * d; };
     const pb = G.pBullets || [];
     for (let i = 0; i < pb.length; i++) {
       const b = pb[i], X = WX(b.x), Z = WZ(b.y), yaw = Math.atan2(b.vx || 0, b.vy || -1);
       tmpQ.setFromAxisAngle(Y_AXIS, yaw);
-      if (b.type === 'missile') { tmpM.compose(tmpV.set(X, 0, Z), tmpQ, tmpS.set(1, 1, 1)); acM.copy(tmpM); B.missile.add(acM, 1, 1, 1, 0, 0);
+      if (b.type === 'missile') { tmpM.compose(tmpV.set(X, lift(Z), Z), tmpQ, tmpS.set(1, 1, 1)); acM.copy(tmpM); B.missile.add(acM, 1, 1, 1, 0, 0);
         tmpM2.compose(tmpV.set(0, 0, -0.5), tmpQ2.identity(), tmpS.set(0.16, 0.16, 0.5 + Math.random() * 0.15)); tmpM.multiplyMatrices(acM, tmpM2); B.flame.add(tmpM, 0.9, 0.9, 1, 1);
         if (dt > 0 && (st.frame + i) % 2 === 0) { tmpV2.set(0, 0, -0.75).applyMatrix4(acM); S.smoke.spawn(tmpV2.x, tmpV2.y, tmpV2.z, 0, 0, 0, 0.7, 0.12, 0.45, 0.9, 0.9, 0.92, 0.45); }
-      } else { tmpM.compose(tmpV.set(X, 0.1, Z), tmpQ, tmpS.set(1.25, 1.25, 1.5)); B.shot.add(tmpM, 0.15, 0.85, 1, 1); }
+      } else { tmpM.compose(tmpV.set(X, 0.1 + lift(Z), Z), tmpQ, tmpS.set(1.25, 1.25, 1.5)); B.shot.add(tmpM, 0.15, 0.85, 1, 1); }
     }
     /* 敵彈：亮粉紅／橘＋白芯＋光暈 */
     const eb = G.eBullets || [];
     for (let i = 0; i < eb.length; i++) {
-      const b = eb[i], X = WX(b.x), Z = WZ(b.y);
-      if (b.type === 'needle') { tmpQ.setFromAxisAngle(Y_AXIS, Math.atan2(b.vx || 0, b.vy || 1)); tmpM.compose(tmpV.set(X, 0.2, Z), tmpQ, tmpS.set(1.4, 1.6, 1.15)); acM.copy(tmpM); B.needle.add(acM, 1, 0.42, 0.08, 1);
+      const b = eb[i], X = WX(b.x), Z = WZ(b.y), Y = 0.2 + lift(Z), f = Math.min(1, Math.max(0, (b.y + 400) / 340)); /* 往上飛遠的敵彈漸小消失 */
+      if (b.type === 'needle') { tmpQ.setFromAxisAngle(Y_AXIS, Math.atan2(b.vx || 0, b.vy || 1)); tmpM.compose(tmpV.set(X, Y, Z), tmpQ, tmpS.set(1.4 * f, 1.6 * f, 1.15 * f)); acM.copy(tmpM); B.needle.add(acM, 1, 0.42, 0.08, 1);
       }
-      else { const big = b.type === 'big', s = big ? 1.25 : 0.78, c = big ? [1, 0.42, 0.05] : [1, 0.1, 0.55];
-        tmpQ.setFromAxisAngle(Y_AXIS, t * 3 + i); tmpM.compose(tmpV.set(X, 0.2, Z), tmpQ, tmpS.set(s, s, s)); B.orb.add(tmpM, c[0], c[1], c[2], 1);
+      else { const big = b.type === 'big', s = (big ? 1.25 : 0.78) * f, c = big ? [1, 0.42, 0.05] : [1, 0.1, 0.55];
+        tmpQ.setFromAxisAngle(Y_AXIS, t * 3 + i); tmpM.compose(tmpV.set(X, Y, Z), tmpQ, tmpS.set(s, s, s)); B.orb.add(tmpM, c[0], c[1], c[2], 1);
       }
     }
     /* 道具：自轉 */

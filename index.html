@@ -164,8 +164,25 @@ b { font-size: 22px; font-weight: 600; }
   .jet .pic img { max-height: 56px; }
 }
 @media (max-width: 600px) {
+  /* 手機：HUD 縮小並禁止換行，暫停鈕不會被擠出畫面 */
+  #hud .row { gap: 6px; }
+  #hud .blk { gap: 5px; flex: 0 1 auto; white-space: nowrap; min-width: 0; }
+  #hud .blk:first-child { flex: 1 1 auto; }
+  #hud .lbl { font-size: 10px; letter-spacing: .04em; }
+  #hud .val { font-size: 17px; letter-spacing: 0; }
+  #hud .val.sm { font-size: 12px; }
+  #hud .blk.right { flex: 0 0 auto; }
+  #hud .row.r2 .lbl { display: none; }
+  #hud .row.r2 .blk { flex: 1 1 0; }
+  #hud .ico { width: 20px; height: 20px; }
+  .hb { min-width: 44px; height: 44px; font-size: 12px; }
+  #banner { font-size: 19px; padding: 7px 16px; letter-spacing: .12em; }
+  #radio { font-size: 12px; max-width: 62%; }
+  #contact { font-size: 12px; }
   .jets { flex-direction: column; }
   .jet .pic { display: none; }
+  .jet { flex: 0 0 auto; padding: 6px 10px; }
+  .jet:not(.sel) dl { display: none; } /* 沒選到的機型只留名稱與特色，讓出展示空間 */
 }
 </style>
 <script type="importmap">
@@ -300,6 +317,6 @@ b { font-size: 22px; font-weight: 600; }
   window.skyRetry = function () { try { sessionStorage.removeItem('sky_boot'); sessionStorage.removeItem('sky_reload'); } catch (e) {} location.reload(); };
 })();
 </script>
-<script type="module" src="遊戲.js?v=20270101152221" onload="skyOK()" onerror="skyFail()"></script>
+<script type="module" src="遊戲.js?v=20270101162527" onload="skyOK()" onerror="skyFail()"></script>
 </body>
 </html>
