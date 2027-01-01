@@ -89,7 +89,7 @@ const STAGES = [
 ];
 
 /* ───────── 共用狀態 ───────── */
-let renderer, scene, camera, clock = 0, parts = {}, ready = false;
+let renderer, scene, camera, clock = 0, parts = {}, isReady = false, ctxLost = false, ctxGen = 0, drawGen = -1;
 const U = {
   uTime: { value: 0 }, uBend: { value: 0.01 }, uBendZ: { value: -13.5 }, uBendC: { value: new THREE.Vector2() }, uBendR: { value: 10 }, uBendMode: { value: 0 },
   uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color(1, 1, 1) }, uAmb: { value: new THREE.Color(0.4, 0.45, 0.5) },
@@ -111,12 +111,12 @@ vec4 bendW(vec4 wp){ float dP = max(0.0, uBendZ - wp.z); float dR = max(0.0, len
 const FOG_GLSL = `uniform vec3 uFogCol; uniform float uFogNear, uFogFar;`;
 
 /* 受光材質（戰機、船、島、道具、殘骸）：彎曲地平線＋中彈閃白＋逆光輪廓 */
-function litMaterial(map, o = {}) {
+function litMaterial(map, o = {}, u = U) { /* u：共用 uniform 組（座艙畫面傳自己的一組，不影響這裡） */
   const m = new THREE.MeshStandardMaterial({ map, metalness: o.metal ?? 0.45, roughness: o.rough ?? 0.52, envMapIntensity: o.env ?? 0.55, transparent: !!o.transparent });
   if (o.color) m.color.set(o.color);
   m.userData.rim = o.rim ?? 0.9; m.userData.pRim = { value: 0 }; m.userData.paintK = { value: 0 }; /* 夕陽關玩家機：背光翼緣補光（applyStage 設定） */
   m.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, { uBend: U.uBend, uBendZ: U.uBendZ, uBendC: U.uBendC, uBendR: U.uBendR, uBendMode: U.uBendMode, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uRim: { value: m.userData.rim }, uPRim: m.userData.pRim, uPaintK: m.userData.paintK, uFlashL: U.uFlashL, uNight: U.uNight });
+    Object.assign(sh.uniforms, { uBend: u.uBend, uBendZ: u.uBendZ, uBendC: u.uBendC, uBendR: u.uBendR, uBendMode: u.uBendMode, uSunDir: u.uSunDir, uSunCol: u.uSunCol, uRim: { value: m.userData.rim }, uPRim: m.userData.pRim, uPaintK: m.userData.paintK, uFlashL: u.uFlashL, uNight: u.uNight });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + BEND_GLSL + '\nattribute vec2 iA; varying vec2 vIA; varying vec3 vWN; varying vec3 vWV;')
       .replace('#include <project_vertex>', `vec4 mvPosition = vec4( transformed, 1.0 );
 #ifdef USE_INSTANCING
@@ -211,13 +211,13 @@ if (uLand < 0.5) { vec2 p = vSW.xz; float t = uTime;
 }
 
 /* 特效材質（不受 three 燈光，自己算光影）：模式 FLAME、FIRE、SMOKE、CLOUD、RING、BULLET、TRACER、BLUR */
-function fxMaterial(mode, map, o = {}) {
+function fxMaterial(mode, map, o = {}, u = U) {
   const blend = o.blend || 'premul';
   const m = new THREE.ShaderMaterial({
     defines: { ['FX_' + mode]: 1 },
-    uniforms: { map: { value: map }, uLen: { value: o.len ?? 1 }, uR: { value: o.r ?? 0.5 }, uColB: { value: new THREE.Color(o.colB ?? 0xffffff) }, uTex: { value: o.tex ?? 0.6 },
-      uBend: U.uBend, uBendZ: U.uBendZ, uBendC: U.uBendC, uBendR: U.uBendR, uBendMode: U.uBendMode, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uAmb: U.uAmb,
-      uFogCol: U.uFogCol, uFogNear: U.uFogNear, uFogFar: U.uFogFar, uCloudCol: U.uCloudCol, uCloudSh: U.uCloudSh, uFlashL: U.uFlashL },
+    uniforms: { map: { value: map }, uLen: { value: o.len ?? 1 }, uR: { value: o.r ?? 0.5 }, uColB: { value: new THREE.Color(o.colB ?? 0xffffff) }, uTex: { value: o.tex ?? 0.6 }, uNear: { value: new THREE.Vector2(...(o.near || [0, 0])) },
+      uBend: u.uBend, uBendZ: u.uBendZ, uBendC: u.uBendC, uBendR: u.uBendR, uBendMode: u.uBendMode, uSunDir: u.uSunDir, uSunCol: u.uSunCol, uAmb: u.uAmb,
+      uFogCol: u.uFogCol, uFogNear: u.uFogNear, uFogFar: u.uFogFar, uCloudCol: u.uCloudCol, uCloudSh: u.uCloudSh, uFlashL: u.uFlashL },
     vertexShader: BEND_GLSL + `
 attribute vec2 iA; varying vec2 vA; varying vec3 vCol; varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying vec3 vL; varying float vDist; varying vec3 vSN;
 void main(){
@@ -236,7 +236,7 @@ void main(){
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`,
     fragmentShader: FOG_GLSL + `
-uniform sampler2D map; uniform float uLen, uR, uTex, uFlashL; uniform vec3 uColB, uSunDir, uSunCol, uAmb, uCloudCol, uCloudSh;
+uniform sampler2D map; uniform float uLen, uR, uTex, uFlashL; uniform vec2 uNear; uniform vec3 uColB, uSunDir, uSunCol, uAmb, uCloudCol, uCloudSh;
 varying vec2 vA; varying vec3 vCol; varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying vec3 vL; varying float vDist; varying vec3 vSN;
 void main(){
   vec3 N = normalize(vN); vec3 V = normalize(vV); float ndv = abs(dot(N, V));
@@ -290,6 +290,7 @@ void main(){
 #if !defined(FX_CLOUD) && !defined(FX_BULLET) && !defined(FX_TRACER) && !defined(FX_FLAME) && !defined(FX_RING) && !defined(FX_FIRE)
   float fg2 = smoothstep(uFogNear, uFogFar, vDist); c = mix(c, uFogCol * occ, fg2 * 0.8);
 #endif
+  if (uNear.y > 0.0) { float nf = smoothstep(uNear.x, uNear.y, length(vV)); c *= nf; occ *= nf; } /* 第四批：貼近鏡頭逐像素淡出（座艙模式用；避免被近平面切出硬邊白塊） */
   gl_FragColor = vec4(c, occ);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -357,7 +358,7 @@ void main(){
   });
 }
 async function loadCloudAtlas() {
-  try { const url = new URL('圖/雲圖集.webp?v=20270101210848', BASE).href; let tx; for (let i = 0; !tx; i++) { try { tx = await new THREE.TextureLoader().loadAsync(url); } catch (e) { if (i >= 3) throw e; await new Promise(r => setTimeout(r, 500 * (i + 1))); } } tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 2; return tx; }
+  try { const url = new URL('圖/雲圖集.webp?v=20270101233901', BASE).href; let tx; for (let i = 0; !tx; i++) { try { tx = await new THREE.TextureLoader().loadAsync(url); } catch (e) { if (i >= 3) throw e; await new Promise(r => setTimeout(r, 500 * (i + 1))); } } tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 2; return tx; }
   catch (e) { /* 備用：程式畫的柔邊圓（載入失敗例外） */
     console.warn('[畫面3D] 雲圖集載入失敗，改用備用圓形', e?.message || e);
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128; const g = cv.getContext('2d');
@@ -382,7 +383,7 @@ function seamless(img) {
 async function loadLand() { /* 沙地、雪地貼圖：由 Tripo 地形模型正上方算圖而來 */
   const one = async (i, f) => { for (let k = 0; k < 3; k++) { try { const t0 = await new THREE.TextureLoader().loadAsync(new URL(f, BASE).href); const t = seamless(t0.image) || t0;
       t.wrapS = t.wrapT = t === t0 ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true; landTex[i] = t; return; } catch (e) { await new Promise(r => setTimeout(r, 400 * (k + 1))); } } console.warn('[畫面3D] 地面貼圖載入失敗：' + f); };
-  await Promise.all([one(1, '圖/沙地.webp?v=20270101210848'), one(2, '圖/雪地.webp?v=20270101210848')]);
+  await Promise.all([one(1, '圖/沙地.webp?v=20270101233901'), one(2, '圖/雪地.webp?v=20270101233901')]);
 }
 /* 依三角形重心 z 把模型拆成前後兩份（螺旋槳前後排葉片） */
 function splitPart(part, zCut) {
@@ -506,7 +507,7 @@ async function loadParts(onProgress) {
   const names = Object.keys(MODEL); let done = 0;
   await Promise.all(names.map(async n => {
     try {
-      let gl, err; for (let k = 0; k < 3 && !gl; k++) { try { gl = await loader.loadAsync(new URL('模型/' + n + '.glb?v=20270101210848', BASE).href); } catch (e) { err = e; await new Promise(r => setTimeout(r, 300 + k * 500)); } }
+      let gl, err; for (let k = 0; k < 3 && !gl; k++) { try { gl = await loader.loadAsync(new URL('模型/' + n + '.glb?v=20270101233901', BASE).href); } catch (e) { err = e; await new Promise(r => setTimeout(r, 300 + k * 500)); } }
       if (!gl) throw err;
       let mesh = null; gl.scene.updateMatrixWorld(true); gl.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
       if (!mesh) throw new Error('沒有網格');
@@ -688,6 +689,11 @@ export async function init(canvas, onProgress) {
   onProgress && onProgress(0.02);
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false });
   if (!renderer.getContext()) throw new Error('WebGL 無法使用');
+  /* WebGL 畫面遺失／恢復：three 會自己重建狀態；反射環境圖（render target）內容會丟失，恢復後重建 */
+  canvas.addEventListener('webglcontextlost', () => { ctxLost = true; }, false);
+  canvas.addEventListener('webglcontextrestored', () => { ctxLost = false; ctxGen++; if (!isReady) return;
+    const old = envTargets; try { buildEnv(); for (const t of old) t && t.dispose && t.dispose(); } catch (e) { console.warn('[畫面3D] 恢復後重建環境圖失敗', e); }
+    if (scene) scene.environment = envTargets[Math.max(0, st.stage)] || null; }, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1;
   st.prMax = Math.min(window.devicePixelRatio || 1, 2); st.pr = st.prMax; renderer.setPixelRatio(st.pr);
   await loadParts(onProgress); cloudAtlas = await loadCloudAtlas(); await loadLand();
@@ -698,7 +704,27 @@ export async function init(canvas, onProgress) {
   for (const k in B) { const v = B[k]; (v instanceof Inst ? [v] : Object.values(v)).forEach(i => i.mesh.count = 1); }
   renderer.compile(scene, camera);
   for (const k in B) { const v = B[k]; (v instanceof Inst ? [v] : Object.values(v)).forEach(i => i.mesh.count = 0); }
-  ready = true; onProgress && onProgress(1);
+  isReady = true; onProgress && onProgress(1);
+}
+/* 第四批：座艙畫面共用（同一個 renderer／WebGL context、已載入的 Tripo 模型與貼圖、材質工廠）。只讀取，不改這裡的畫面狀態 */
+function newUniforms() { const o = {}; for (const k in U) { const v = U[k].value; o[k] = { value: v && v.clone ? v.clone() : v }; } return o; }
+async function loadExtra(file) { /* 額外模型（座艙.glb）：失敗回傳 null，不改用備用形狀 */
+  try { const GLTFLoader = await loadGLTFLoader(); const gl = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(new URL(file, BASE).href);
+    gl.scene.updateMatrixWorld(true); const out = [];
+    gl.scene.traverse(o => { if (!o.isMesh) return; const g = o.geometry.clone();
+      for (const k of Object.keys(g.attributes)) { if (!['position', 'normal', 'uv'].includes(k)) { g.deleteAttribute(k); continue; }
+        const a = g.attributes[k]; if (a.isInterleavedBufferAttribute || !(a.array instanceof Float32Array)) { const n = a.count, sz = a.itemSize, f = new Float32Array(n * sz);
+          for (let i = 0; i < n; i++) for (let j = 0; j < sz; j++) f[i * sz + j] = a.getComponent(i, j); g.setAttribute(k, new THREE.BufferAttribute(f, sz)); } }
+      g.applyMatrix4(o.matrixWorld); if (!g.attributes.normal) g.computeVertexNormals(); out.push({ geo: g, map: o.material && o.material.map || null }); });
+    return out.length ? out : null; } catch (e) { return null; } }
+/* 第四批 M4／M5：主畫面的畫面狀態。ctx()＝{ lost, gen }；ready()＝恢復後（或初始化後）已成功畫出一幀 */
+export function ctx() { return { lost: !!renderer && (ctxLost || renderer.getContext().isContextLost()), gen: ctxGen }; }
+export function ready() { return isReady && !ctx().lost && drawGen === ctxGen; }
+export function shared() {
+  if (!isReady) return null;
+  return { THREE, renderer, canvas: renderer.domElement, parts, cloudAtlas, get envTargets() { return envTargets; }, ctx: () => ({ lost: ctxLost || renderer.getContext().isContextLost(), gen: ctxGen }), STAGES, MODEL, NOZZLE, PROPS, PUFF_BOX, JET_FILE, ENEMY_FILE,
+    Inst, Sim, litMaterial, fxMaterial, newUniforms, loadExtra, BEND_GLSL, FOG_GLSL,
+    mainExposure: () => STAGES[Math.max(0, st.stage)]?.exp ?? 1, mainPixelRatio: () => st.pr };
 }
 export function resize(w, h) {
   if (!renderer) return; st.w = Math.max(1, w); st.h = Math.max(1, h); st.aspect = st.w / st.h;
@@ -1016,7 +1042,8 @@ function cellVisible(x, y, z, rad) { /* 簡單視錐判斷：中心投影後留�
 }
 
 export function render(G, dt) {
-  if (!ready || !G) return;
+  if (!isReady || !G) return false;
+  if (ctxLost || renderer.getContext().isContextLost()) { drawGen = -1; return false; } /* 第四批 M4／M5：畫面遺失時不畫 */
   const now = performance.now();
   dt = Math.max(0, Math.min(dt || 0, 0.1)); st.dtSim = dt; clock += dt; st.frame++;
   const t = clock; U.uTime.value = t;
@@ -1218,6 +1245,7 @@ export function render(G, dt) {
   renderer.render(scene, camera);
   const inf = renderer.info.render; st.maxCalls = Math.max(st.maxCalls, inf.calls); st.maxTris = Math.max(st.maxTris, inf.triangles);
   adaptResolution(now);
+  drawGen = ctxGen; return true;
 }
 
 /* 掉格自動降像素比，恢復後慢慢升回 */

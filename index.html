@@ -378,6 +378,38 @@ b { font-size: 22px; font-weight: 600; }
   .unsaved small { display: none; }
 }
 .unsaved.top { top: calc(var(--sat) + 8px); bottom: auto; }
+
+/* ── 第四批：駕駛艙模式 ── */
+.btn.ck { width: 100%; max-width: 560px; min-height: 52px; font-size: 18px; letter-spacing: .25em; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; }
+.btn.ck small { font-size: 11px; letter-spacing: .12em; color: var(--g2); }
+#scrCk { background: rgba(14, 16, 18, .6); z-index: 3; }
+.ckpanel { width: min(620px, 94vw); max-height: 100%; overflow-y: auto; text-align: left; padding: 14px 16px; gap: 8px; }
+.cklist { display: flex; flex-direction: column; gap: 8px; }
+.ckitem { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; border: var(--line); padding: 8px 10px; background: rgba(18, 20, 22, .5); }
+.ckitem h3 { margin: 0; font-size: 18px; letter-spacing: .12em; font-weight: 600; }
+.ckitem p { grid-column: 1; font-size: 13px; color: var(--g2); }
+.ckitem .btn { grid-row: 1 / span 3; grid-column: 2; min-height: 56px; min-width: 96px; font-size: 17px; letter-spacing: .15em; }
+.ckitem .done { color: #ffd25a; }
+.ckopt { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; }
+.ckopt input { width: 24px; height: 24px; accent-color: #5dff9a; }
+#ck { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+#ckTop { position: absolute; top: calc(var(--sat) + 6px); right: calc(var(--sar) + 8px); display: flex; gap: 6px; pointer-events: auto; }
+#ckStick { position: absolute; left: calc(var(--sal) + 18px); bottom: calc(var(--sab) + 18px); width: 132px; height: 132px; border-radius: 50%;
+  border: 1.5px solid rgba(93, 255, 154, .55); background: radial-gradient(rgba(93, 255, 154, .08), rgba(18, 20, 22, .25)); pointer-events: auto; touch-action: none; }
+#ckKnob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; border: 1.5px solid var(--g); background: rgba(93, 255, 154, .18); pointer-events: none; }
+#ckBtns { position: absolute; right: calc(var(--sar) + 12px); bottom: calc(var(--sab) + 14px); display: grid; grid-template-columns: repeat(3, 68px); grid-auto-rows: 68px; gap: 8px; pointer-events: auto; }
+.ckb { width: 68px; height: 68px; border-radius: 50%; border: 1.5px solid rgba(93, 255, 154, .7); background: rgba(18, 20, 22, .35); color: var(--g); font-size: 14px; letter-spacing: .04em; padding: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; touch-action: none; text-shadow: 0 0 3px #000; }
+.ckb small { font-size: 10px; color: var(--g2); }
+.ckb.big { grid-column: span 2; width: 100%; border-radius: 34px; font-size: 17px; }
+.ckb.on { background: rgba(93, 255, 154, .35); color: #eafff0; }
+#ckFlr { border-color: rgba(255, 210, 90, .8); color: #ffd25a; }
+#scrCkEnd { background: rgba(14, 16, 18, .55); z-index: 3; }
+@media (max-width: 420px) { #ckStick { width: 120px; height: 120px; left: calc(var(--sal) + 10px); } #ckBtns { grid-template-columns: repeat(3, 64px); grid-auto-rows: 64px; gap: 6px; right: calc(var(--sar) + 8px); } .ckb { width: 64px; height: 64px; font-size: 13px; } }
+@media (max-height: 430px) { #ckStick { bottom: calc(var(--sab) + 10px); } #ckBtns { bottom: calc(var(--sab) + 8px); gap: 6px; grid-template-columns: repeat(3, 64px); grid-auto-rows: 64px; } .ckb { width: 64px; height: 64px; } }
+/* 第四批修正 1：駕駛艙中不跳提示框（L16，成就改列在結算面板）；平板結算字級 */
+body.ck-on #toasts { display: none; }
+#ceMeritD .ach { color: var(--c3); }
 </style>
 <script type="importmap">
 { "imports": { "three": "./three/three.module.js", "three/addons/": "./three/jsm/" } }
@@ -438,6 +470,7 @@ b { font-size: 22px; font-weight: 600; }
     <div id="mainMenu" class="titlebot">
       <p id="tSel" class="sel-line"></p>
       <button id="btnStart" class="btn main big">出擊</button>
+      <button id="btnCk" class="btn ck">駕駛艙任務<small>第一人稱 COCKPIT</small></button>
       <div class="acts three">
         <button id="btnMode" class="btn">模式與難度</button>
         <button id="btnHangar" class="btn">機庫<i id="dotHangar" class="dot hidden"></i></button>
@@ -473,8 +506,46 @@ b { font-size: 22px; font-weight: 600; }
     <div class="panel">
       <h2 id="toT">已在另一個分頁開啟</h2>
       <p>這個分頁未結算的戰果已放棄，之後也不會再儲存任何進度。</p>
-      <p class="lbl">已結算的戰功、星等與升級都在，改在這裡玩就能接著玩。</p>
+      <p id="toSaved" class="lbl">已結算的戰功、星等與升級都在，改在這裡玩就能接著玩。</p>
       <button id="btnTakeover" class="btn main" type="button">改在這裡玩</button>
+    </div>
+  </section>
+
+  <!-- 第四批：駕駛艙模式（座艙.js） -->
+  <section id="scrCk" class="scr hidden" role="dialog" aria-labelledby="ckT">
+    <div class="panel ckpanel">
+      <div class="phead"><h2 id="ckT">駕駛艙任務</h2><button id="ckBack" class="btn back" type="button">返回</button></div>
+      <p id="ckSel" class="lbl sm"></p>
+      <div id="ckList" class="cklist"></div>
+      <label class="ckopt"><input id="ckInv" type="checkbox"> 上下反轉（按上＝機頭朝下）</label>
+      <p class="lbl sm hint">左下搖桿飛行・右下按鈕開火｜鍵盤：方向鍵／WASD、空白鍵機砲、F 飛彈、Shift 後燃、Q 減速、C 熱焰彈、P 暫停</p>
+    </div>
+  </section>
+  <div id="ck" class="hidden">
+    <div id="ckTop"><button id="ckMute" class="hb" type="button" aria-label="靜音">SND</button><button id="ckPause" class="hb" type="button" aria-label="暫停">II</button></div>
+    <div id="ckStick" aria-label="飛行搖桿"><i id="ckKnob"></i></div>
+    <div id="ckBtns">
+      <button id="ckFlr" class="ckb" type="button">熱焰彈<small>FLR</small></button>
+      <button id="ckMsl" class="ckb" type="button">飛彈<small>MSL</small></button>
+      <button id="ckBrk" class="ckb" type="button">減速<small>BRK</small></button>
+      <button id="ckGun" class="ckb big" type="button">機砲<small>GUN</small></button>
+      <button id="ckAb" class="ckb" type="button">後燃<small>A/B</small></button>
+    </div>
+  </div>
+  <section id="scrCkEnd" class="scr hidden">
+    <div class="panel narrow">
+      <h2 id="ceT">任務完成</h2>
+      <p id="ceSub" class="lbl"></p>
+      <table class="tbl">
+        <tr><td>擊落</td><td id="ceKills">0</td></tr>
+        <tr><td>時間</td><td id="ceTime">0</td></tr>
+        <tr><td>機體剩餘</td><td id="ceHp">0</td></tr>
+      </table>
+      <div class="merit-box"><div id="ceMerit" class="merit-tot"></div><div id="ceMeritD" class="merit-det"></div></div>
+      <button id="ceRetry" class="btn main" type="button">立即重來</button>
+      <button id="ceNext" class="btn" type="button">下一個任務</button>
+      <button id="ceMenu" class="btn" type="button">任務選單</button>
+      <button id="ceTitle" class="btn" type="button">回標題</button>
     </div>
   </section>
 
@@ -562,7 +633,7 @@ b { font-size: 22px; font-weight: 600; }
   window.skyRetry = function () { try { sessionStorage.removeItem('sky_boot'); sessionStorage.removeItem('sky_reload'); } catch (e) {} location.reload(); };
 })();
 </script>
-<script type="module" src="遊戲.js?v=20270101210848" onload="skyOK('遊戲')" onerror="skyFail()"></script>
-<script type="module" src="機庫.js?v=20270101210848" onload="skyOK('機庫')" onerror="skyFail()"></script>
+<script type="module" src="遊戲.js?v=20270101233901" onload="skyOK('遊戲')" onerror="skyFail()"></script>
+<script type="module" src="機庫.js?v=20270101233901" onload="skyOK('機庫')" onerror="skyFail()"></script>
 </body>
 </html>

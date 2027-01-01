@@ -1,13 +1,13 @@
 /* 天際戰機：成長系統（存檔、戰功、永久升級、解鎖、每日任務、成就、戰績、強化卡資料）
-   存檔單一鍵 sky-fighter-save（測試模式 sky-fighter-test-save），JSON，v: 3。
+   存檔單一鍵 sky-fighter-save（測試模式 sky-fighter-test-save），JSON，v: 4（v3 可讀入，第一次儲存後改寫成 v4；上線過的 v3 舊頁看到 v4 只會唯讀，不會清掉駕駛艙紀錄）。
    同時只有一個分頁能寫入：用 Web Locks（sky-fighter-owner）當唯一裁判，BroadcastChannel 交接；
    拿到鎖的分頁才可寫入、購買、出擊。沒有 Web Locks 的瀏覽器退回 localStorage 的擁有者鍵。 */
-import { 機型, 塗裝 as 基本塗裝 } from './關卡.js?v=20270101210848';
+import { 機型, 塗裝 as 基本塗裝 } from './關卡.js?v=20270101233901';
 
 const TEST = new URLSearchParams(location.search).has('test'); /* 和 遊戲.js 用同一種判斷 */
 const PRE = TEST ? 'sky-fighter-test-' : 'sky-fighter-';
 const KEY = PRE + 'save', OWN = PRE + 'owner', BAK = PRE + 'save-bak';
-const V = 3;
+const V = 4, 可讀 = v => v === 3 || v === V; /* 修正3 M7 */
 const SID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36); /* 本分頁的收入鍵與擁有者編號 */
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 /* 只接受數字或數字字串；物件、null、壞字串一律當 0（不呼叫 toString，避免壞資料拋例外） */
@@ -83,7 +83,8 @@ function blank() {
     全破: { 一般: 0, 老手: 0, 王牌: 0 }, 最高分: 0, 無盡: { 波: 0, 分: 0 },
     設定: { 機型: 'f16', 塗裝: 0, 難度: '一般', 模式: '戰役', 關: 0 },
     戰績: { 出擊: 0, 擊落: 0, 過關: 0, 陣亡: 0, 遊玩秒: 0, su57擊落: 0, 選卡: 0, 首領: Object.fromEntries(首領.map(b => [b, 0])) },
-    成就: {}, 任務: { 日期: {} }, 紀錄: Object.fromEntries(紀錄鍵.map(k => [k, 0]))
+    成就: {}, 任務: { 日期: {} }, 紀錄: Object.fromEntries(紀錄鍵.map(k => [k, 0])),
+    座艙: Object.fromEntries(難度表.map(n => [n, { 過: [0, 0, 0], 秒: [0, 0, 0] }])) /* 第四批：駕駛艙任務（過關、最快秒數） */
   };
 }
 const DAY = /^\d{4}-\d{2}-\d{2}$/, TID = /^\w{1,20}$/;
@@ -110,6 +111,7 @@ function clean(o) {
   for (const day of keys(t.日期)) if (DAY.test(day)) d.任務.日期[day] = cleanDay(t.日期[day]);
   if (typeof t.日 === 'string' && DAY.test(t.日) && !d.任務.日期[t.日]) d.任務.日期[t.日] = cleanDay(t); /* 舊格式 { 日, 進度, 完成 } */
   const g = obj(o.紀錄); for (const k of 紀錄鍵) d.紀錄[k] = int(g[k]);
+  const ck = obj(o.座艙); for (const n of 難度表) { const c = obj(ck[n]), a = Array.isArray(c.過) ? c.過 : [], b = Array.isArray(c.秒) ? c.秒 : []; for (let i = 0; i < 3; i++) { d.座艙[n].過[i] = int(a[i]) ? 1 : 0; d.座艙[n].秒[i] = int(b[i], 100000); } }
   return d;
 }
 function rawText() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
@@ -239,22 +241,27 @@ function fromOld() { /* 轉換舊鍵（best、jet、stars、paint），舊鍵保
 /* 由存檔文字建出資料；extra＝交接收到的內容，序號較新就用它 */
 function 載入(extra) {
   let txt = rawText();
-  if (extra && typeof extra.text === 'string') { try { const a = obj(JSON.parse(extra.text)), b = txt === null ? null : obj(JSON.parse(txt)); if (a.v === V && (!b || int(a.序) > int(b.序))) txt = extra.text; } catch (e) { /* 壞的就不用 */ } }
+  if (extra && typeof extra.text === 'string') { try { const a = obj(JSON.parse(extra.text)), b = txt === null ? null : obj(JSON.parse(txt)); if (可讀(a.v) && (!b || int(a.序) > int(b.序))) txt = extra.text; } catch (e) { /* 壞的就不用 */ } }
+  /* 修正2 M6：舊頁沒存進去的快照。只有磁碟上的版次仍等於它的基準版次（交出後沒有別人寫過）才採用，採用後由本頁補存 */
+  let 採用 = false;
+  if (extra && typeof extra.snap === 'string') { try { const a = obj(JSON.parse(extra.snap)), b = txt === null ? null : obj(JSON.parse(txt)); if (a.v === V && int(b ? b.序 : 0) === int(extra.基準) && int(a.序) > int(extra.基準)) { txt = extra.snap; 採用 = true; } } catch (e) { /* 壞的就不用 */ } }
   let raw = null, bad = false; readOnly = false;
   if (txt !== null) { try { raw = JSON.parse(txt); } catch (e) { bad = true; } }
   const o = obj(raw);
   if (txt === null) D = fromOld();
   else if (!bad && typeof o.v === 'number' && o.v > V) { D = clean(o); readOnly = true; pending = true; } /* 較新的版本：保留原檔不覆寫 */
-  else if (!bad && o.v === V) D = clean(o);
+  else if (!bad && 可讀(o.v)) D = clean(o);
   else { D = fromOld(); try { localStorage.setItem(BAK, txt); } catch (e) { /* 備份失敗就算了 */ } } /* 壞掉或結構不對：回讀舊鍵，原檔備份 */
   校正設定();
+  return 採用;
 }
 載入();
 
 /* ───────── 擁有者（同時只有一個分頁能寫入） ───────── */
-const LOCKS = typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function' && typeof BroadcastChannel === 'function';
+const LOCKS = typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function'; /* 修正3 M8：沒有廣播通道也共用同一把鎖（只是不能交接，1.5 秒後接手） */
 const LOCK = PRE + 'owner', T0 = Date.now(); /* 較晚開啟的分頁優先；同時間再比 SID */
 const newer = (t, id) => t > T0 || (t === T0 && id > SID);
+let postMsg = () => {}, 交接待確認 = 0;
 let lost = false, have = false, lockOn = false, hold = null, wait = null, stealT = 0, suspended = false, lastText = rawText(), ch = null;
 /* 心跳：本頁若卡住超過 1.2 秒（新頁 1.5 秒就會強制接手），不能再相信自己的旗標，要先問瀏覽器鎖還在不在才寫入 */
 let beat = Date.now(), checking = false, myClient = null, 暫玩 = false, 待套用 = null;
@@ -270,41 +277,54 @@ function 確認持鎖() {
 }
 const 擁有者 = () => !lockOn || (have && !lost && !suspended && (LOCKS || localStorage.getItem(OWN) === SID));
 function 失去擁有權(before) {
-  if (lost) return; lost = true; have = false;
+  if (lost) return; const 沒交出 = have && pending && !readOnly && !before; lost = true; have = false;
   if (wait) { wait.abort(); wait = null; } clearTimeout(stealT);
   if (before) before(); /* 交接內容要在放開鎖之前送出 */
   if (hold) { const h = hold; hold = null; h(); } /* 放開鎖 */
   emit('被接手', {});
+  if (沒交出) emit('交接結果', { ok: false }); /* 修正3 L24：有待存進度卻沒能移交，老實說 */
 }
 function 拿到(extra) { /* 拿到鎖：先重讀最新存檔、校正，再開放 */
   if (lost) return false;
   have = true; clearTimeout(stealT); if (wait) { wait.abort(); wait = null; }
   beat = Date.now(); if (LOCKS) 持鎖者().then(c => { if (have && !lost) myClient = c; }, () => {});
-  pending = false; 載入(extra); lastText = rawText(); if (待套用) { const o = 待套用; 待套用 = null; 套用選擇(o); } /* 拿鎖前的暫存變更不算，以最新存檔為準 */
-  emit('擁有', {}); emit('更新'); emitSave(!readOnly); return true;
+  pending = false; const 補 = 載入(extra); lastText = rawText(); if (待套用) { const o = 待套用; 待套用 = null; 套用選擇(o); } /* 拿鎖前的暫存變更不算，以最新存檔為準 */
+  if (補) { postMsg({ t: '已接收', id: SID, to: extra.from, 序: int(obj(JSON.parse(extra.snap)).序) }); pending = true; } /* 收下舊頁的待存快照：回報舊頁，馬上補存（寫不進去就每 4 秒重試） */
+  emit('擁有', {}); emit('更新'); emitSave(!readOnly);
+  if (補) save();
+  return true;
 }
-let 交接 = null;
+let 交接 = null, 等交接 = null;
 /* 每個 request 各自記錄有沒有真的拿到鎖：只有拿到過的 request 以錯誤結束才是「被搶走」；排隊中被取消的不算 */
 function 要鎖(opt) {
-  let got = false;
-  navigator.locks.request(LOCK, { mode: 'exclusive', ...opt }, lock => { if (!lock) return null; if (!拿到(交接)) return null; got = true; return new Promise(r => { hold = r; }); })
-    .then(null, () => { if (got) 失去擁有權(); });
+  let got = false, dead = false;
+  /* 修正3 M6：排隊拿到鎖時，舊頁的交接內容可能還在路上：先握著鎖等它（最多 0.8 秒），到了才一次載入並開放；強制接手不等 */
+  const go = () => { 等交接 = null; if (dead || !拿到(交接)) return null; got = true; return new Promise(r => { hold = r; }); };
+  navigator.locks.request(LOCK, { mode: 'exclusive', ...opt }, lock => {
+    if (!lock) return null; clearTimeout(stealT);
+    if (交接 || opt.steal || !ch) return go();
+    return new Promise(ok => { 等交接 = ok; setTimeout(ok, 800); }).then(go);
+  }).then(null, () => { dead = true; if (got) 失去擁有權(); });
   return () => got;
 }
 if (LOCKS) {
   lockOn = true;
   { const t = setInterval(() => { if (!have || lost) return; if (卡住過()) 確認持鎖(); else beat = Date.now(); }, 200); if (t && t.unref) t.unref(); }
   try { ch = new BroadcastChannel(PRE + 'owner'); if (ch.unref) ch.unref(); } catch (e) { ch = null; }
-  const post = m => { try { ch && ch.postMessage(m); } catch (e) { /* */ } };
+  const post = m => { try { ch && ch.postMessage(m); } catch (e) { /* */ } }; postMsg = post;
   if (ch) ch.onmessage = e => {
     const m = obj(e.data); if (m.id === SID) return;
     if (m.t === '請交出') {
       if (lost) return;
       if (!newer(Number(m.t0) || 0, String(m.id))) { post({ t: '拒絕', id: SID, to: m.id }); return; } /* 比我舊的分頁：叫它退出 */
+      if (have && pending && !readOnly) save(); /* 修正2 M6：交出前先補存一次 */
       const text = lastText, seq = (() => { try { return int(obj(JSON.parse(text)).序); } catch (e) { return 0; } })();
-      if (have) 失去擁有權(() => post({ t: '交接', id: SID, to: m.id, text, 序: seq })); /* 同步結算都在這之前完成；先停寫入再交出 */
+      let snap = null; if (have && pending && !readOnly) { const d = JSON.parse(JSON.stringify(D)); d.v = V; d.序 = seq + 1; snap = JSON.stringify(d); } /* 仍寫不進去：把待存快照連同基準版次交給新頁 */
+      if (have) { 失去擁有權(() => post({ t: '交接', id: SID, to: m.id, text, 序: seq, snap, 基準: seq })); /* 同步結算都在這之前完成；先停寫入再交出 */
+        if (snap) { emit('交接結果', { ok: null }); 交接待確認 = setTimeout(() => emit('交接結果', { ok: false }), 3000); } }
       else 失去擁有權(); /* 還在排隊的分頁讓給更新的分頁 */
-    } else if (m.t === '交接' && m.to === SID) { 交接 = { text: m.text, 序: m.序 }; }
+    } else if (m.t === '交接' && m.to === SID) { 交接 = { text: m.text, 序: m.序, snap: typeof m.snap === 'string' ? m.snap : null, 基準: m.基準, from: m.id }; if (等交接) 等交接(); }
+    else if (m.t === '已接收' && m.to === SID) { clearTimeout(交接待確認); emit('交接結果', { ok: true }); }
     else if (m.t === '拒絕' && m.to === SID && !have) 失去擁有權();
   };
   navigator.locks.request(LOCK, { mode: 'exclusive', ifAvailable: true }, lock => { if (!lock) return null; if (!拿到(交接)) return null; return new Promise(r => { hold = r; }); }).then(() => {
@@ -332,12 +352,15 @@ if (LOCKS) {
   window.addEventListener('storage', e => { if (lockOn && (e.key === OWN || e.key === null)) { let cur = null; try { cur = localStorage.getItem(OWN); } catch (x) { return; } if (cur !== SID) 失去擁有權(); } });
 }
 
+const 版次 = t => { try { return int(obj(JSON.parse(t)).序); } catch (e) { return 0; } };
 function emitSave(ok) { emit('儲存', { ok, 可寫入: canWrite, 未儲存: pending, 唯讀: readOnly }); }
 function save() {
   if (lost) return false;
   if (lockOn && !have) { pending = true; return false; } /* 還沒拿到鎖：拿到後會重讀存檔 */
   if (!擁有者()) { if (!suspended) 失去擁有權(); return false; } /* 每次寫入前同步檢查 */
   if (卡住過()) { pending = true; 確認持鎖(); return false; } /* 確認後會自動補寫 */
+  /* 修正3 M8：寫入前再核對一次磁碟。若已經有別頁寫進更新的版次，停止覆寫、保留較新的資料，本頁改成接手畫面 */
+  if (!readOnly && lockOn) { const now = rawText(); if (now !== null && now !== lastText && 版次(now) > 版次(lastText)) { 失去擁有權(); return false; } }
   D.v = V;
   let ok = false;
   if (!readOnly) { D.序 = int(D.序) + 1; const t = JSON.stringify(D); try { localStorage.setItem(KEY, t); ok = true; lastText = t; } catch (e) { ok = false; D.序--; } }
@@ -430,7 +453,8 @@ export const 成長 = {
     const w = D.戰績; w.擊落 += r.擊落 | 0; w.su57擊落 += r.su57 | 0; w.遊玩秒 += Math.round(r.秒 || 0);
     if (r.新出擊) w.出擊++;
     const 關 = clamp(r.關 | 0, 0, 4);
-    if (r.過關) { w.過關++; if (r.模式 !== '無盡' && 難度表.includes(r.難度)) { const a = D.星[r.難度]; a[關] = Math.max(a[關], clamp(r.星 | 0, 0, 3)); if (r.全破) D.全破[r.難度] = 1; } }
+    if (r.模式 === '座艙' && r.過關 && 難度表.includes(r.難度)) { const c = D.座艙[r.難度], i = clamp(r.關 | 0, 0, 2), s = Math.max(1, Math.round(r.秒 || 0)); c.過[i] = 1; c.秒[i] = c.秒[i] ? Math.min(c.秒[i], s) : s; }
+    if (r.過關) { w.過關++; if (r.模式 !== '無盡' && r.模式 !== '座艙' && 難度表.includes(r.難度)) { /* 座艙任務不動戰役星等 */ const a = D.星[r.難度]; a[關] = Math.max(a[關], clamp(r.星 | 0, 0, 3)); if (r.全破) D.全破[r.難度] = 1; } }
     if (r.陣亡) w.陣亡++;
     for (const b of Array.isArray(r.首領種類) ? r.首領種類 : []) if (首領.includes(b)) w.首領[b] = (w.首領[b] | 0) + 1;
     if (int(r.分數) > D.最高分) D.最高分 = int(r.分數);
@@ -454,6 +478,7 @@ export const 成長 = {
     return { 明細, 合計: 明細.reduce((s, [, v]) => s + v, 0), 新解鎖, 已儲存 };
   },
   最高分: () => D.最高分,
+  座艙紀錄: () => JSON.parse(JSON.stringify(D.座艙)), /* 第四批：{ 一般: { 過: [0/1×3], 秒: [最快秒數×3] }, … } */
   /* 測試用 */
   _重設: TEST ? () => { D = blank(); readOnly = false; pending = false; try { localStorage.removeItem(KEY); if (!LOCKS) { lost = false; localStorage.setItem(OWN, SID); } } catch (e) { /* */ } emit('更新'); } : undefined,
   _資料: TEST ? () => JSON.parse(JSON.stringify(D)) : undefined
