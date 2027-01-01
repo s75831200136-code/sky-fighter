@@ -110,8 +110,8 @@ export const 音效 = {
     if (bgmTimer && bgmStage === stage) return;
     this.bgmStop();
     bgmStage = stage; bgmStep = 0; bgmNext = ctx.currentTime + 0.1;
-    const bpm = [124, 132, 140][stage] || 128;
-    const root = [55, 49, 46.25][stage] || 55;
+    const bpm = [124, 132, 140, 136, 146][stage] || 128;
+    const root = [55, 49, 46.25, 51.9, 58.27][stage] || 55;
     const seq = [0, 0, 12, 0, 7, 0, 10, 0, 0, 0, 12, 0, 3, 0, 7, 5];
     const stepDur = 60 / bpm / 4;
     bgmTimer = setInterval(() => {

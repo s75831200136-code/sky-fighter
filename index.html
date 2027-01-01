@@ -184,6 +184,21 @@ b { font-size: 22px; font-weight: 600; }
   .jet { flex: 0 0 auto; padding: 6px 10px; }
   .jet:not(.sel) dl { display: none; } /* 沒選到的機型只留名稱與特色，讓出展示空間 */
 }
+.buff { color: #6eebff; margin-right: 8px; }
+.star { color: #ffd35a; letter-spacing: .1em; }
+.opts .btn { font-size: 14px; padding: 7px 8px; min-height: 44px; white-space: nowrap; }
+@media (max-height: 500px) { .jet .pic, .hint { display: none; } .titlebar { padding: 4px 48px; } }
+/* 矮橫向（手機橫拿，含瀏海與底部安全區）：結算等面板壓縮上下內距、表格改兩欄，整個面板留在畫面內；按鈕仍 ≥44px */
+@media (max-height: 500px) and (orientation: landscape) {
+  .scr { padding-top: calc(var(--sat) + 4px); padding-bottom: calc(var(--sab) + 4px); }
+  .scr .panel { padding: 10px 20px; gap: 5px; max-height: 100%; overflow-y: auto; }
+  .panel.narrow { max-width: 560px; width: 78vw; }
+  .panel h2 { font-size: 21px; margin: 0; }
+  .tbl tbody { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; }
+  .tbl tr { display: flex; justify-content: space-between; border-bottom: 1px solid rgba(93, 255, 154, .25); }
+  .tbl td { border-bottom: 0; padding: 3px 2px; font-size: 15px; }
+  .panel .btn { min-height: 44px; }
+}
 </style>
 <script type="importmap">
 { "imports": { "three": "./three/three.module.js", "three/addons/": "./three/jsm/" } }
@@ -208,8 +223,8 @@ b { font-size: 22px; font-weight: 600; }
     <div class="row r2">
       <div class="blk"><span class="lbl">ARMOR</span><span id="hHp" class="segs"></span></div>
       <div class="blk"><img class="ico" src="圖/強化.webp" alt=""><span class="lbl">GUN</span><span id="hPow" class="val sm">Lv1</span>
-        <span id="hMsl" class="msl off"><img class="ico" src="圖/飛彈.webp" alt=""><span class="lbl">AIM-120</span></span></div>
-      <div class="blk right"><span id="hCombo" class="val sm combo"></span></div>
+        <span id="hMsl" class="msl off"><img class="ico" src="圖/飛彈.webp" alt=""><span id="hMslN" class="lbl">AIM-120</span></span></div>
+      <div class="blk right"><span id="hBuff" class="val sm buff"></span><span id="hCombo" class="val sm combo"></span></div>
     </div>
     <div id="bossbar" class="hidden"><span id="bossName" class="lbl warn">BOSS</span><div class="bar"><i id="bossFill"></i></div></div>
     <div id="radio"></div>
@@ -238,11 +253,15 @@ b { font-size: 22px; font-weight: 600; }
   <section id="scrTitle" class="scr hidden">
     <div class="titlebar">
       <h1>天際戰機</h1>
-      <p class="lbl">海上空戰・3 關・選擇座機</p>
-      <p class="lbl sm">最高分 <span id="tBest">0</span></p>
+      <p class="lbl">空戰任務・5 關・選擇座機</p>
+      <p class="lbl sm">最高分 <span id="tBest">0</span>　<span id="tStars"></span></p>
     </div>
     <div class="titlebot">
       <div id="jets" class="jets"></div>
+      <div class="acts opts">
+        <button id="btnStage" class="btn">第 1 關</button>
+        <button id="btnPaint" class="btn">塗裝：標準</button>
+      </div>
       <div class="acts">
         <button id="btnStart" class="btn main">出擊</button>
         <button id="btnMute2" class="btn">音效：開</button>
@@ -279,12 +298,14 @@ b { font-size: 22px; font-weight: 600; }
       <h2>任務完成</h2>
       <p id="rName" class="lbl">STAGE 1</p>
       <table class="tbl">
+        <tr><td>星等</td><td id="rStar" class="star">☆☆☆</td></tr>
         <tr><td>擊落數</td><td id="rKills">0</td></tr>
         <tr><td>最大連擊</td><td id="rCombo">0</td></tr>
         <tr><td>剩餘裝甲加分</td><td id="rBonus">0</td></tr>
         <tr><td>本關分數</td><td id="rStage">0</td></tr>
         <tr><td>總分</td><td id="rTotal">0</td></tr>
       </table>
+      <p id="rNew" class="lbl star"></p>
       <button id="btnNext" class="btn main">下一關</button>
       <p id="rAuto" class="lbl sm">5 秒後自動出擊</p>
     </div>
@@ -317,6 +338,6 @@ b { font-size: 22px; font-weight: 600; }
   window.skyRetry = function () { try { sessionStorage.removeItem('sky_boot'); sessionStorage.removeItem('sky_reload'); } catch (e) {} location.reload(); };
 })();
 </script>
-<script type="module" src="遊戲.js?v=20270101162527" onload="skyOK()" onerror="skyFail()"></script>
+<script type="module" src="遊戲.js?v=20270101173817" onload="skyOK()" onerror="skyFail()"></script>
 </body>
 </html>
