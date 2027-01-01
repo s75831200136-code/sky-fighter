@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="format-detection" content="telephone=no">
+<title>天際戰機</title>
+<link rel="icon" href="data:,">
+<style>
+/* 天際戰機：戰機 HUD 風格（細線、綠色讀數、紅色警告、深灰底） */
+:root {
+  --g: #5dff9a;          /* HUD 綠 */
+  --g2: rgba(93, 255, 154, .55);
+  --r: #ff3b3b;          /* 警告紅 */
+  --bg: rgba(18, 20, 22, .38);
+  --bg2: rgba(28, 31, 34, .9);
+  --line: 1px solid rgba(93, 255, 154, .6);
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --font: "Consolas", "Menlo", "SF Mono", "PingFang TC", "Microsoft JhengHei", monospace;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden; background: #1a1d20; color: var(--g);
+  font-family: var(--font); overscroll-behavior: none;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent; touch-action: none;
+  -webkit-text-size-adjust: 100%;
+}
+#app { position: fixed; inset: 0; overflow: hidden; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+canvas[hidden], #loadRetry[hidden] { display: none; }
+#hudc { pointer-events: none; }
+.hidden { display: none !important; }
+button { font-family: var(--font); touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+
+/* ── HUD ── */
+#hud {
+  position: absolute; left: 0; right: 0; top: 0; pointer-events: none;
+  padding: calc(var(--sat) + 4px) calc(var(--sar) + 8px) 10px calc(var(--sal) + 8px);
+  background: linear-gradient(rgba(8, 10, 12, .42), rgba(8, 10, 12, .18) 70%, transparent);
+  text-shadow: 0 0 2px #000, 0 0 5px rgba(0, 0, 0, .85);
+}
+#hud .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; }
+#hud .row.r2 { min-height: 24px; border-top: var(--line); border-color: rgba(93, 255, 154, .25); }
+#hud .blk { display: flex; align-items: center; gap: 7px; flex: 1; }
+#hud .blk.mid { justify-content: center; }
+#hud .blk.right { justify-content: flex-end; }
+.lbl { font-size: 12px; letter-spacing: .12em; color: var(--g2); }
+.lbl.sm { font-size: 11px; }
+.val { font-size: 20px; color: var(--g); font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.val.sm { font-size: 14px; }
+.warn { color: var(--r) !important; }
+.combo { color: var(--g); }
+.segs { display: inline-flex; gap: 3px; }
+.segs i { display: block; width: 16px; height: 7px; border: 1px solid var(--g2); }
+.segs i.on { background: var(--g); }
+.segs.low i { border-color: var(--r); }
+.segs.low i.on { background: var(--r); }
+.ico { width: 22px; height: 22px; object-fit: contain; filter: drop-shadow(0 0 2px rgba(0,0,0,.8)); }
+.ico.big { width: 40px; height: 40px; }
+.ico.missing { display: none; }
+.msl { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; }
+.msl.off { opacity: .22; }
+.hb {
+  pointer-events: auto; min-width: 48px; height: 48px; margin-top: 2px;
+  background: var(--bg); color: var(--g); border: var(--line); border-radius: 2px; font-size: 14px;
+}
+.hb.off { color: var(--r); border-color: var(--r); }
+#bossbar { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+#bossbar .bar { flex: 1; height: 5px; border: 1px solid rgba(255, 59, 59, .8); }
+#bossbar .bar i { display: block; height: 100%; width: 100%; background: rgba(255, 59, 59, .75); transform-origin: left; }
+#radio { margin-top: 4px; text-shadow: 0 0 2px #000, 0 0 5px rgba(0,0,0,.85); font-size: 13px; line-height: 1.5; min-height: 20px; }
+#radio div { transition: opacity .6s; letter-spacing: .06em; }
+#radio div.w { color: var(--r); }
+
+#banner {
+  position: absolute; left: 50%; top: calc(var(--sat) + 150px); transform: translateX(-50%); pointer-events: none; /* 放在 HUD 下方、場地上緣之上，不遮玩家 */
+  padding: 8px 28px; border-top: var(--line); border-bottom: var(--line);
+  background: linear-gradient(90deg, transparent, rgba(18, 20, 22, .35), transparent); font-size: 24px; letter-spacing: .2em; white-space: nowrap; text-align: center;
+  text-shadow: 0 0 6px rgba(0, 0, 0, .9);
+}
+#banner small { display: block; font-size: 13px; color: var(--g2); margin-top: 4px; }
+#banner.w { color: var(--r); border-color: var(--r); }
+#contact {
+  text-shadow: 0 0 2px #000, 0 0 5px rgba(0,0,0,.85);
+  position: absolute; right: calc(var(--sar) + 10px); top: calc(var(--sat) + 96px); pointer-events: none;
+  font-size: 13px; color: var(--g); border-left: var(--line); padding: 2px 8px; background: linear-gradient(270deg, rgba(8,10,12,.4), transparent);
+  text-align: right; letter-spacing: .06em;
+}
+
+#btnBomb {
+  position: absolute; right: calc(var(--sar) + 14px); bottom: calc(var(--sab) + 14px);
+  width: 84px; height: 84px; border-radius: 50%; background: var(--bg); border: 1.5px solid var(--g);
+  color: var(--g); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
+  padding: 0;
+}
+#btnBomb .val { font-size: 14px; }
+#btnBomb .lbl { font-size: 10px; }
+#btnBomb:active { background: rgba(93, 255, 154, .25); }
+#btnBomb.empty { opacity: .35; }
+#btnBomb.near { opacity: .2; }
+
+/* ── 畫面 ── */
+.scr {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column;
+  padding: calc(var(--sat) + 10px) calc(var(--sar) + 10px) calc(var(--sab) + 10px) calc(var(--sal) + 10px);
+}
+#scrPause, #scrOver, #scrResult, #scrClear { background: rgba(14, 16, 18, .55); }
+.panel {
+  background: var(--bg2); border: var(--line); padding: 22px 26px; min-width: 300px;
+  display: flex; flex-direction: column; align-items: stretch; gap: 10px; text-align: center;
+  box-shadow: 0 0 0 4px rgba(18, 20, 22, .6);
+}
+.panel.narrow { max-width: 380px; width: 88vw; }
+h1 { margin: 0; font-size: 40px; letter-spacing: .3em; font-weight: 600; color: var(--g); text-shadow: 0 0 8px rgba(0,0,0,.9); }
+h2 { margin: 0 0 4px; font-size: 26px; letter-spacing: .2em; font-weight: 600; }
+p { margin: 0; }
+b { font-size: 22px; font-weight: 600; }
+.btn {
+  min-height: 52px; background: rgba(18, 20, 22, .55); color: var(--g); border: var(--line); font-size: 18px;
+  letter-spacing: .2em; border-radius: 2px;
+}
+.btn.main { background: rgba(24, 60, 40, .7); border-width: 1.5px; font-size: 21px; }
+.btn:active { background: rgba(93, 255, 154, .3); }
+.prog { height: 6px; border: var(--line); margin: 4px 0; }
+.prog i { display: block; height: 100%; width: 0; background: var(--g); }
+.tbl { width: 100%; border-collapse: collapse; font-size: 16px; }
+.tbl td { border-bottom: 1px solid rgba(93, 255, 154, .25); padding: 6px 4px; text-align: left; }
+.tbl td + td { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* 標題：上方標題、下方選機；中間留給 3D 選機展示 */
+#scrTitle { justify-content: space-between; }
+.titlebar { text-align: center; background: linear-gradient(90deg, transparent, rgba(18, 20, 22, .4), transparent); padding: 10px 48px; border-bottom: var(--line); border-top: var(--line); }
+.titlebar h1 { font-size: 44px; }
+.titlebot { width: 100%; max-width: 1000px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.jets { display: flex; gap: 10px; width: 100%; }
+.jet {
+  flex: 1; min-width: 0; min-height: 48px; background: rgba(18, 20, 22, .55); border: var(--line); color: var(--g);
+  padding: 8px 10px; text-align: left; display: flex; flex-direction: column; gap: 4px; border-radius: 2px; opacity: .85;
+}
+.jet.sel { opacity: 1; background: rgba(36, 44, 40, .9); border: 2px solid var(--g); box-shadow: 0 0 10px rgba(93, 255, 154, .25); }
+.jet .pic { height: 96px; display: flex; align-items: center; justify-content: center; border-bottom: 1px solid rgba(93,255,154,.25); }
+.jet .pic img { max-width: 100%; max-height: 96px; object-fit: contain; }
+.jet .pic .alt { font-size: 22px; letter-spacing: .1em; color: var(--g2); }
+.jet .nm { font-size: 17px; letter-spacing: .06em; }
+.jet dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; font-size: 12px; }
+.jet dt { color: var(--g2); }
+.jet dd { margin: 0; color: var(--g); }
+.jet .tr { font-size: 12.5px; color: #e8ffe9; border-top: 1px solid rgba(93,255,154,.25); padding-top: 4px; }
+.acts { display: flex; gap: 10px; width: 100%; max-width: 520px; }
+.acts .btn { flex: 1; }
+.acts .btn.main { flex: 2; }
+.hint { text-align: center; background: rgba(18,20,22,.6); padding: 4px 8px; }
+
+@media (max-height: 800px) and (orientation: landscape) {
+  .titlebar h1 { font-size: 34px; }
+  .jet .pic { height: 56px; }
+  .jet .pic img { max-height: 56px; }
+}
+@media (max-width: 600px) {
+  .jets { flex-direction: column; }
+  .jet .pic { display: none; }
+}
+</style>
+<script type="importmap">
+{ "imports": { "three": "./three/three.module.js", "three/addons/": "./three/jsm/" } }
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="gl"></canvas>
+  <canvas id="c2d" hidden></canvas>
+  <canvas id="hudc"></canvas>
+
+  <!-- 上方 HUD：只用文字和細線 -->
+  <div id="hud" class="hidden">
+    <div class="row">
+      <div class="blk"><span class="lbl">SCORE</span><span id="hScore" class="val">0</span><span class="lbl sm">HI</span><span id="hBest" class="val sm">0</span></div>
+      <div class="blk mid"><span id="hStage" class="val sm">STG 1</span><span id="hTime" class="val sm">00:00</span></div>
+      <div class="blk right">
+        <button id="btnMute" class="hb" aria-label="靜音">SND</button>
+        <button id="btnPause" class="hb" aria-label="暫停">II</button>
+      </div>
+    </div>
+    <div class="row r2">
+      <div class="blk"><span class="lbl">ARMOR</span><span id="hHp" class="segs"></span></div>
+      <div class="blk"><img class="ico" src="圖/強化.webp" alt=""><span class="lbl">GUN</span><span id="hPow" class="val sm">Lv1</span>
+        <span id="hMsl" class="msl off"><img class="ico" src="圖/飛彈.webp" alt=""><span class="lbl">AIM-120</span></span></div>
+      <div class="blk right"><span id="hCombo" class="val sm combo"></span></div>
+    </div>
+    <div id="bossbar" class="hidden"><span id="bossName" class="lbl warn">BOSS</span><div class="bar"><i id="bossFill"></i></div></div>
+    <div id="radio"></div>
+  </div>
+
+  <div id="banner" class="hidden"></div>
+  <div id="contact" class="hidden"></div>
+
+  <button id="btnBomb" class="hidden" aria-label="炸彈">
+    <img class="ico big" src="圖/炸彈.webp" alt="">
+    <span class="lbl">炸彈</span><span id="hBomb" class="val">×2</span>
+  </button>
+
+  <!-- 載入 -->
+  <section id="scrLoading" class="scr">
+    <div class="panel narrow">
+      <h1>天際戰機</h1>
+      <p class="lbl">SYSTEM CHECK</p>
+      <div class="prog"><i id="loadFill"></i></div>
+      <p id="loadTxt" class="lbl sm">載入中 0%</p>
+      <button id="loadRetry" class="btn" type="button" hidden onclick="skyRetry()">重新載入</button>
+    </div>
+  </section>
+
+  <!-- 標題＋選機 -->
+  <section id="scrTitle" class="scr hidden">
+    <div class="titlebar">
+      <h1>天際戰機</h1>
+      <p class="lbl">海上空戰・3 關・選擇座機</p>
+      <p class="lbl sm">最高分 <span id="tBest">0</span></p>
+    </div>
+    <div class="titlebot">
+      <div id="jets" class="jets"></div>
+      <div class="acts">
+        <button id="btnStart" class="btn main">出擊</button>
+        <button id="btnMute2" class="btn">音效：開</button>
+      </div>
+      <p class="lbl sm hint">手指拖曳移動（相對位移）・自動開火・右下炸彈清彈｜鍵盤：方向鍵／WASD、空白鍵、P 暫停</p>
+    </div>
+  </section>
+
+  <!-- 暫停 -->
+  <section id="scrPause" class="scr hidden">
+    <div class="panel narrow">
+      <h2>暫停</h2>
+      <button id="btnResume" class="btn main">繼續</button>
+      <button id="btnRetryP" class="btn">本關重來</button>
+      <button id="btnMute3" class="btn">音效：開</button>
+      <button id="btnTitleP" class="btn">回標題</button>
+    </div>
+  </section>
+
+  <!-- 被擊落 -->
+  <section id="scrOver" class="scr hidden">
+    <div class="panel narrow">
+      <h2 class="warn">被擊落</h2>
+      <p class="lbl">EJECT・EJECT・EJECT</p>
+      <p>分數 <b id="oScore">0</b></p>
+      <button id="btnRetry" class="btn main">本關重來</button>
+      <button id="btnTitleO" class="btn">回標題</button>
+    </div>
+  </section>
+
+  <!-- 過關結算 -->
+  <section id="scrResult" class="scr hidden">
+    <div class="panel narrow">
+      <h2>任務完成</h2>
+      <p id="rName" class="lbl">STAGE 1</p>
+      <table class="tbl">
+        <tr><td>擊落數</td><td id="rKills">0</td></tr>
+        <tr><td>最大連擊</td><td id="rCombo">0</td></tr>
+        <tr><td>剩餘裝甲加分</td><td id="rBonus">0</td></tr>
+        <tr><td>本關分數</td><td id="rStage">0</td></tr>
+        <tr><td>總分</td><td id="rTotal">0</td></tr>
+      </table>
+      <button id="btnNext" class="btn main">下一關</button>
+      <p id="rAuto" class="lbl sm">5 秒後自動出擊</p>
+    </div>
+  </section>
+
+  <!-- 全破 -->
+  <section id="scrClear" class="scr hidden">
+    <div class="panel narrow">
+      <h2>全部任務完成</h2>
+      <p class="lbl">RTB・返航</p>
+      <p>總分 <b id="cScore">0</b></p>
+      <p id="cBest" class="lbl"></p>
+      <button id="btnTitleC" class="btn main">回標題</button>
+    </div>
+  </section>
+</div>
+<script>
+/* 主程式載入失敗的處理：自動重新整理最多 3 次，之後顯示按鈕。獨立於主程式，主程式沒載到也能用 */
+(function () {
+  function get() { try { return +sessionStorage.getItem('sky_boot') || 0; } catch (e) { return 99; } }
+  function show(t) { document.getElementById('loadTxt').textContent = t; document.getElementById('loadRetry').hidden = false; }
+  var slow = setTimeout(function () { show('網路較慢，仍在載入。也可以重新載入'); }, 20000);
+  window.skyOK = function () { clearTimeout(slow); document.getElementById('loadRetry').hidden = true; try { sessionStorage.removeItem('sky_boot'); } catch (e) {} };
+  window.skyFail = function () {
+    clearTimeout(slow);
+    var n = get();
+    if (n < 3) { try { sessionStorage.setItem('sky_boot', n + 1); setTimeout(function () { location.reload(); }, 800 * (n + 1)); return; } catch (e) {} }
+    show('載入失敗，請檢查網路後再試一次');
+  };
+  window.skyRetry = function () { try { sessionStorage.removeItem('sky_boot'); sessionStorage.removeItem('sky_reload'); } catch (e) {} location.reload(); };
+})();
+</script>
+<script type="module" src="遊戲.js?v=20270101152221" onload="skyOK()" onerror="skyFail()"></script>
+</body>
+</html>
