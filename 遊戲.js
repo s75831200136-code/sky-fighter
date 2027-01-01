@@ -1,7 +1,8 @@
 /* 天際戰機：玩法主程式（ES module）
    建立並更新 window.G（規格見 交接.md），載入 畫面3D.js；失敗時改用內建 2D 備用畫面。 */
-import { 塗裝, 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270101173817';
-import { 音效 } from './音效.js?v=20270101173817';
+import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270101200243';
+import { 音效 } from './音效.js?v=20270101200243';
+import { 成長, 強化卡, 搭配, 卡 as 卡表, 難度表 } from './成長.js?v=20270101200243';
 
 const FW = 720, FH = 960, DT = 1 / 60, MAX_EB = 220, MAX_PB = 320;
 const qs = new URLSearchParams(location.search);
@@ -11,24 +12,25 @@ const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const ease = k => { k = clamp(k, 0, 1); return 1 - (1 - k) * (1 - k); };
 
-const SK = TEST ? 'sky-fighter-test-' : 'sky-fighter-'; /* 測試模式不寫正式紀錄 */
-const store = {
-  get(k, d) { try { const v = localStorage.getItem(SK + k); return v === null ? d : v; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(SK + k, String(v)); } catch (e) { /* 無痕或停用 */ } }
-};
+/* 存檔全部交給 成長.js（測試模式用測試鍵）；這裡只留對外事件 */
+const 監聽 = {};
+function emit(n, a) { for (const f of 監聽[n] || []) try { f(a); } catch (e) { console.error(e); } }
 
 /* ───────── 共用狀態 ───────── */
 const G = window.G = {
   mode: 'loading', t: 0, stage: 0, scroll: 0,
-  player: { jet: 'f16', x: 0, y: 760, vx: 0, hp: 5, maxHp: 5, power: 1, bombs: 2, inv: 0, shield: 0, alive: true },
-  enemies: [], pBullets: [], eBullets: [], items: [], events: [], hazards: [], wing: 0
+  player: { jet: 'f16', x: 0, y: 760, vx: 0, hp: 5, maxHp: 5, power: 1, bombs: 2, inv: 0, shield: 0, alive: true, buffs: {}, paint: [1, 1, 1] },
+  enemies: [], pBullets: [], eBullets: [], items: [], events: [], hazards: [], wing: 0,
+  diff: '一般', mods: { fog: 0 }
 };
 const okJet = j => typeof j === 'string' && Object.hasOwn(機型, j); /* 只認自有鍵：constructor、__proto__ 等不算 */
 const okNum = v => { const n = Number(v); return Number.isSafeInteger(n) && n >= 0 && n < 1e12 ? n : 0; }; /* 分數：非負安全整數，異常值當 0 */
-{ const j = store.get('jet', 'f16'); if (okJet(j)) G.player.jet = j; else store.set('jet', 'f16'); }
 
 const S = {
-  score: 0, best: okNum(store.get('best', 0)),
+  score: 0, best: okNum(成長.最高分()),
+  mode: '戰役', diffI: 0, J: null, L: null, up: null, cards: {}, run: null, sortie: false, picking: null, booms: [], gzC: 0,
+  ew: 0, seg: -1, lastBoss: null, mod: null, modMult: 1, log: [], lastMerit: 0,
+  locked: false, wantPick: null, bossPick: false, slots: new Set(), lastOffer: '', sortieGraze: 0, ewSent: 0, endAcc: {}, endSum: 0, endNew: [], /* 無盡：已完成波數、段落（每段 4 波＋首領） */
   combo: 0, comboT: 0, maxCombo: 0, kills: 0, splash: 0,
   stageT: 0, wave: 0, boss: null, bossDone: false, clearT: 0, overT: 0,
   result: false, resultT: 0, snap: null,
@@ -49,15 +51,17 @@ function makePool(arr, make) {
     clear() { while (arr.length) free.push(arr.pop()); }
   };
 }
-const PB = makePool(G.pBullets, () => ({ id: 0, type: 'shot', x: 0, y: 0, vx: 0, vy: 0, dmg: 1, tgt: null, life: 0 }));
-const EB = makePool(G.eBullets, () => ({ id: 0, type: 'orb', x: 0, y: 0, vx: 0, vy: 0, r: 7, hp: 0, turn: 0, home: 0 }));
+const PB = makePool(G.pBullets, () => ({ id: 0, type: 'shot', x: 0, y: 0, x2: 0, y2: 0, vx: 0, vy: 0, dmg: 1, tgt: null, life: 0, pierce: 0, hits: null, burn: 0 }));
+const EB = makePool(G.eBullets, () => ({ id: 0, type: 'orb', x: 0, y: 0, vx: 0, vy: 0, r: 7, hp: 0, turn: 0, home: 0, gz: 0, jm: 0 }));
+/* 玩家子彈一律從這裡取：池物件會重複使用，卡片相關欄位要歸零 */
+function pb() { if (G.pBullets.length >= MAX_PB) return null; const b = PB.get(); b.pierce = 0; b.hits = null; b.burn = 0; b.x2 = b.y2 = 0; b.tgt = null; return b; }
 const IT = makePool(G.items, () => ({ id: 0, type: 'power', x: 0, y: 0, age: 0 }));
 
 /* 3D 才把事件交給畫面消費；2D 直接播特效，不累積 */
 const ev = e => { if (R3D) G.events.push(e); else fx2d(e); };
-const lv = () => 關卡[G.stage], LAST = 關卡.length - 1;
+const lv = () => S.L || 關卡[G.stage], LAST = 關卡.length - 1; /* S.L：套用難度／無盡強度後的關卡 */
 const nameOf = t => (lv().別名 && lv().別名[t]) || 敵機名稱[t];
-const jet = () => 機型[G.player.jet];
+const jet = () => S.J || 機型[G.player.jet]; /* S.J：套用永久升級後的座機 */
 const mult = () => Math.min(8, 1 + Math.floor(S.combo / 8));
 
 /* 場地外的東西只要還看得到就繼續飛，飛出螢幕才移除（手機直向螢幕比場地長很多） */
@@ -65,7 +69,7 @@ function seen(x, y, m = 40) { const q = toScreen(x, y); return q[0] > -m && q[0]
 /* 座機最低可到的場地 y：依目前鏡頭每步重算（不可快取：進關第一格還是標題鏡頭），機身剛好留在螢幕底部 */
 let yMax = 910;
 /* 座機投影尺寸（乙房在 3D 實測，場地單位，不分視窗）：半寬、機身尾長；尾焰半透明可裁 */
-const JET_HW = { f16: 56, f22: 47, f35: 62 }, JET_TAIL = { f16: 73, f22: 73, f35: 78 }; /* 乙房實測：側傾 ±0.85 時的最大半寬、機心往下的最大尾長（含高度投影） */
+const JET_HW = { f16: 56, f22: 47, f35: 62, su35: 61, su57: 67, spaceplane: 57 }, JET_TAIL = { f16: 73, f22: 73, f35: 78, su35: 78, su57: 73, spaceplane: 82 }; /* 乙房實測：側傾 ±0.85 時的最大半寬、機心往下的最大尾長（含高度投影） */
 function playerYMax() {
   let a = 910, b = 1600; const lim = vh - 4;
   for (let i = 0; i < 12; i++) { const m = (a + b) / 2; if (toScreen(0, m + (JET_TAIL[G.player.jet] || 78))[1] < lim) a = m; else b = m; }
@@ -79,7 +83,7 @@ function shoot(type, x, y, ang, spd) {
   let n = 0; for (const b of G.eBullets) if (inField(b)) n++;
   if (n >= MAX_EB) return; /* 上限只算場地內的，場外的不影響彈幕 */
   const b = EB.get(); b.type = type; b.x = x; b.y = y; b.r = EB_R[type];
-  b.vx = Math.cos(ang) * spd; b.vy = Math.sin(ang) * spd; b.hp = b.turn = b.home = 0;
+  b.vx = Math.cos(ang) * spd; b.vy = Math.sin(ang) * spd; b.hp = b.turn = b.home = b.gz = b.jm = 0;
   return b;
 }
 const aimAt = (x, y) => Math.atan2(G.player.y - y, G.player.x - x);
@@ -290,7 +294,7 @@ const 首領武器 = {
       if (e.t1 <= 0) { const k = e.gun = ((e.gun || 0) + 1) % 3; e.t1 = (k === 2 ? 1.6 : 0.62) / fr; at(e, T[k], 20, (x, y) => { fan('big', x, y, 3, aimAt(x, y), 0.2, 175 * sp); ev({ type: 'hit', x, y }); }); }
       if (e.t2 <= 0) { e.t2 = 4 / fr; vls(3); }
     } else if (ph === 1) {
-      if (e.t1 <= 0) { e.t1 = 0.1; e.spin = (e.spin || 0) + 0.075; for (const s of [-1, 1]) at(e, s * 150, 20, (x, y) => shoot('tracer', x, y, Math.PI / 2 + s * Math.sin(e.spin) * 0.95, 250 * sp)); }
+      if (e.t1 <= 0) { e.t1 = 0.1; e.spin = (e.spin || 0) + 0.075; for (const s of [-1, 1]) at(e, s * 150, 20, (x, y) => shoot('tracer', x, y, Math.PI / 2 + s * Math.sin(e.spin) * 0.95, 235 * sp)); }
       if (e.t2 <= 0) { e.t2 = 4.6 / fr; vls(3); }
       if (e.t3 <= 0) { e.t3 = 3 / fr; at(e, 0, 20, (x, y) => fan('big', x, y, 5, aimAt(x, y), 0.24, 150 * sp)); }
     } else {
@@ -414,19 +418,35 @@ function updBoss(e, dt) {
   }
   e.t1 -= dt; e.t2 -= dt; e.t3 -= dt;
   首領武器[e.kind](e, ph, d.彈速, d.射速);
+  const xi = S.mode === '無盡' ? Math.min(2, Math.floor((S.seg + 3 * S.diffI) / 3)) : S.diffI; /* 無盡：越後段追加招式越多 */
+  if (xi > 0) bossExtra(e, d.彈速, dt, xi);
+}
+/* 老手以上：首領追加有缺口的環形彈（缺口在玩家方向 ±50° 內，要移到缺口穿過）；王牌再加瞄準三連針 */
+const 環彈 = { bomber: 'orb', battleship: 'orb', carrier: 'orb', crawler: 'tracer', spaceplane: 'needle' };
+function bossExtra(e, sp, dt, xi) {
+  e.x1 = (e.x1 ?? 2.5) - dt; e.x2 = (e.x2 ?? 3.5) - dt;
+  if (e.x1 <= 0) {
+    e.x1 = xi > 1 ? 3.9 : 4.6;
+    at(e, 0, 30, (x, y) => { const n = 26, st = Math.PI * 2 / n, gap = aimAt(x, y) + rnd(-0.87, 0.87); for (let i = 0; i < n - 4; i++) shoot(環彈[e.kind], x, y, gap + (i + 2.5) * st, 100 * sp); });
+  }
+  if (xi > 1 && e.x2 <= 0) { e.x2 = 3.2; at(e, 0, 40, (x, y) => fan('needle', x, y, 3, aimAt(x, y), 0.09, 255 * sp)); }
 }
 
 function killEnemy(i, byPlayer) {
   const e = G.enemies[i];
   G.enemies.splice(i, 1);
   if (!byPlayer) return;
-  S.combo++; S.comboT = 2.2; if (S.combo > S.maxCombo) S.maxCombo = S.combo;
-  S.kills++;
+  S.combo++; S.comboT = 2.2 + 1.5 * (S.cards.combo | 0); if (S.combo > S.maxCombo) S.maxCombo = S.combo;
+  S.kills++; track(e);
   addScore(e.sc * (e.type === 'boss' ? G.stage + 1 : 1));
   const size = { drone: 1, interceptor: 2, felon: 2, boat: 2, gunship: 3, warship: 2, boss: 3 }[e.type];
   ev({ type: 'explode', x: e.x, y: e.y, size, sea: e.sea || undefined });
   音效.boom(size);
   if (e.type !== 'drone' && e.type !== 'boss') { S.splash++; radio('SPLASH ' + (['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'TEN'][S.splash - 1] || S.splash) + '・' + nameOf(e.type) + (e.sea ? (lv().陸地 ? ' 擊毀' : ' 擊沉') : ' 擊落')); }
+  if (e.type !== 'boss') {
+    const L = S.cards.boom | 0; if (L && S.booms.length < 40) S.booms.push({ x: e.x, y: e.y, r: (70 + 20 * L) * (S.cards.burn && e.burn > 0 ? 2 : 1), d: 4 + 4 * L });
+    if (S.mod && S.mod.補給 && e.type !== 'drone' && Math.random() < 0.35) drop(['power', 'repair', 'shield', 'bomb'][Math.random() * 4 | 0], e.x, e.y + 24);
+  }
   if (e.type === 'drone') {
     const g = groups[e.gid];
     if (g) { g.killed++; if (g.killed >= g.left) drop('power', e.x, e.y); }
@@ -440,21 +460,22 @@ function killEnemy(i, byPlayer) {
 }
 function bossDown(e) {
   S.boss = null; S.bossDone = true; S.clearT = 3.2; S.outcome = 'win';
-  registerWin();
+  if (S.mode === '無盡') { S.ew = S.seg * 5 + 5; settle({}, true); newRun(); } /* 每 5 波增量保存，重整最多損失 5 波 */
+  else registerWin();
   clearEB(false);
   /* 勝負已定：清掉殘敵和待入場佇列（不計分），之後不再受傷 */
   G.enemies.length = 0; pending.length = 0;
   for (let k = 0; k < 6; k++) setTimeoutGame(k * 0.35, () => ev({ type: 'explode', x: e.x + rnd(-150, 150), y: e.y + rnd(-50, 50), size: k === 5 ? 3 : 2, sea: e.sea || undefined }));
   radio('SPLASH・' + lv().首領名稱 + (e.sea ? (lv().陸地 ? ' 擊毀' : ' 擊沉') : ' 擊落') + '！任務完成', false);
-  banner('MISSION COMPLETE', lv().名稱, false, 2.8);
+  banner(S.mode === '無盡' ? 'WAVE ' + S.ew + ' CLEAR' : 'MISSION COMPLETE', S.mode === '無盡' ? '下一波準備' : lv().名稱, false, 2.8);
 }
 /* 遊戲時間計時器（暫停時不走） */
 const timers = [];
 function setTimeoutGame(t, fn) { timers.push({ t, fn }); }
 
 function drop(type, x, y) { const it = IT.get(); it.type = type; it.x = clamp(x, -330, 330); it.y = y; it.age = 0; }
-function addScore(n) { const v = Math.round(n * mult()); S.score += v; return v; } /* 回傳含連擊倍率的實得分數 */
-function clearEB(score) { if (score) addScore(G.eBullets.filter(inField).length * 10 / mult()); EB.clear(); G.hazards.length = 0; }
+function addScore(n) { if (S.outcome === 'lose') return 0; const v = Math.round(n * mult()); S.score += v; return v; } /* 已判敗：殘彈擊落不加分，畫面與存檔一致 */ /* 回傳含連擊倍率的實得分數 */
+function clearEB(score) { if (score && S.run) S.run.炸彈清彈 += G.eBullets.filter(inField).length; if (score) addScore(G.eBullets.filter(inField).length * 10 / mult()); EB.clear(); G.hazards.length = 0; }
 
 /* ───────── 玩家 ───────── */
 const SHOTS = [null,
@@ -484,38 +505,66 @@ function updPlayer(dt) {
 
   if (S.result || S.bossDone) return;
   /* 機砲 */
+  const C = S.cards;
   S.fireT -= dt;
   if (S.fireT <= 0) {
-    S.fireT = 0.075;
-    for (const [dx, a] of SHOTS[p.power]) {
-      if (G.pBullets.length >= MAX_PB) break;
-      const b = PB.get(), aa = a * J.彈幅;
-      b.type = 'shot'; b.x = p.x + dx * (0.6 + 0.4 * J.彈幅); b.y = p.y - 26;
-      b.vx = Math.sin(aa) * 1150; b.vy = -Math.cos(aa) * 1150; b.dmg = J.機砲傷害; b.tgt = null; b.life = 4;
-    }
+    const fury = C.fury && p.hp <= 2 ? 1 + 0.4 * C.fury : 1, dmg = J.機砲傷害 * fury, pc = (C.pierce | 0) + (J.穿透 | 0);
+    S.fireT = 0.075 * (J.射速 || 1) * (fury > 1 ? 0.85 : 1);
+    for (const [dx, a] of SHOTS[p.power]) gun(p.x + dx * (0.6 + 0.4 * J.彈幅), p.y - 26, a * J.彈幅, dmg, pc);
+    for (let k = 1; k <= (C.spread | 0); k++) for (const s of [-1, 1]) gun(p.x + s * 10, p.y - 20, s * (0.16 + 0.1 * k), dmg * 0.7, pc);
+    if (C.rear) { for (const dx of C.rear > 1 ? [-8, 8] : [0]) gun(p.x + dx, p.y + 24, Math.PI, dmg * 0.7, pc); if (C.spread) for (const s of [-1, 1]) gun(p.x + s * 10, p.y + 20, Math.PI + s * 0.28, dmg * 0.6, pc); } /* 全向火網 */
     音效.shot();
   }
+  /* 蓄力主砲、連鎖電弧、定時護盾 */
+  if (C.charge) { S.chT = (S.chT ?? 1.5) - dt; if (S.chT <= 0) { S.chT = 1.5; gun(p.x, p.y - 30, 0, 6 + 6 * C.charge, 4); } }
+  if (C.arc) { S.arcT = (S.arcT ?? 0.9) - dt; if (S.arcT <= 0) { S.arcT = C.arc > 1 ? 0.6 : 0.9; arcChain(p.x, p.y - 20, 3 + C.arc, 6, null); } }
+  if (C.regen && p.shield < 2) { S.regT = (S.regT || 0) + dt; if (S.regT >= (C.regen > 1 ? 12 : 20)) { S.regT = 0; p.shield++; radio('定時護盾・' + p.shield + ' 層'); } }
   /* 忠誠僚機：兩架無人機在兩側同步開火 */
   if (G.wing > 0) {
-    G.wing -= dt; S.wingT = (S.wingT || 0) - dt;
-    if (S.wingT <= 0 && G.wing >= 1) { S.wingT = 0.13; /* 最後 1 秒離隊：停火 */ for (const s of [-1, 1]) if (G.pBullets.length < MAX_PB) { const b = PB.get(); b.type = 'shot'; b.x = p.x + s * 62; b.y = p.y + 4; b.vx = 0; b.vy = -1150; b.dmg = 0.9; b.tgt = null; b.life = 4; } }
+    if (!C.wing) G.wing -= dt; /* 常駐僚機不返航 */
+    S.wingT = (S.wingT || 0) - dt;
+    if (S.wingT <= 0 && G.wing >= 1) { S.wingT = 0.13; /* 最後 1 秒離隊：停火 */ for (const s of [-1, 1]) { const b = pb(); if (!b) break; b.type = 'shot'; b.x = p.x + s * 62; b.y = p.y + 4; b.vx = 0; b.vy = -1150; b.dmg = 0.9; b.life = 4; } }
     if (G.wing <= 0) { G.wing = 0; radio('僚機返航'); }
   }
   /* 追蹤飛彈：每架座機不同 */
-  if (p.power >= J.飛彈等級) {
+  if (p.power >= J.飛彈等級 || C.multi) {
     S.mslT -= dt;
     if (S.mslT <= 0 && G.enemies.length) {
       S.mslT = J.飛彈間隔 * (p.power >= 5 ? 0.7 : 1);
-      for (const s of [-1, 1]) {
-        if (G.pBullets.length >= MAX_PB) break;
-        const b = PB.get(); b.type = 'missile'; b.mk = J.飛彈模型; b.x = p.x + s * 20; b.y = p.y + 4;
-        b.vx = s * 160; b.vy = -160; b.dmg = J.飛彈傷害; b.tgt = null; b.life = 5;
-      }
+      const n = (p.power >= J.飛彈等級 ? (J.飛彈對 || 1) : 0) + (C.multi | 0);
+      for (let k = 0; k < n; k++) for (const s of [-1, 1]) missile(p.x + s * (20 + 14 * k), p.y + 4, s * (160 + 40 * k));
+      if (C.multi && C.wing && G.wing >= 1) for (const s of [-1, 1]) missile(p.x + s * 62, p.y + 8, s * 120); /* 編隊鎖定 */
       音效.missile();
       if (G.t - S.foxT > 7) { S.foxT = G.t; radio(J.飛彈呼號); }
     }
   }
 }
+function gun(x, y, a, dmg, pc) { const b = pb(); if (!b) return null; b.type = pc > 0 ? 'pierce' : 'shot'; b.x = x; b.y = y; b.vx = Math.sin(a) * 1150; b.vy = -Math.cos(a) * 1150; b.dmg = dmg; b.life = 4; b.pierce = pc; b.burn = 1; return b; }
+function missile(x, y, vx) { const J = jet(), b = pb(); if (!b) return; b.type = 'missile'; b.mk = J.飛彈模型; b.x = x; b.y = y; b.vx = vx; b.vy = -160; b.dmg = J.飛彈傷害; b.life = 5; }
+/* 可被玩家武器打到的敵人 */
+const hittable = e => !e.inv && e.age >= 0 && e.y > -40 && e.y < yMax + 130 && Math.abs(e.x) < 480 && !(e.type === 'interceptor' && e.phase === 0) && !(e.type === 'boss' && S.outcome === 'lose');
+function damage(e, d) { const j = G.enemies.indexOf(e); if (j < 0) return; e.hp -= d; e.hit = 0.08; if (e.hp <= 0) killEnemy(j, true); }
+/* 連鎖電弧：從 (x,y) 跳到最近的敵人，再往下一個跳；畫面用 'arc' 子彈（x,y→x2,y2，不判碰撞） */
+function arcChain(x, y, n, dmg, skip) {
+  const hit = skip ? [skip] : [];
+  for (let k = 0; k < n; k++) {
+    let best = null, bd = (k ? 220 : 320) ** 2;
+    for (const e of G.enemies) { if (!hittable(e) || hit.includes(e)) continue; const d = (e.x - x) ** 2 + (e.y - y) ** 2; if (d < bd) { bd = d; best = e; } }
+    if (!best) return;
+    hit.push(best);
+    const a = pb(); if (a) { a.type = 'arc'; a.x = x; a.y = y; a.x2 = best.x; a.y2 = best.y; a.vx = a.vy = 0; a.life = 0.15; a.dmg = 0; }
+    x = best.x; y = best.y; damage(best, dmg);
+    if (S.bossDone) return;
+  }
+}
+const bombCap = () => Math.max(5, jet().炸彈) + (S.cards.reserve | 0);
+const maxHpOf = () => 5 + (jet().裝甲加 | 0) + (S.cards.armor ? 1 : 0);
+function graze(b) {
+  const r = S.run; if (r) r.擦彈++; S.sortieGraze++; /* 一次出擊的累計（成就用） */
+  if (G.t - (S.gzEv || 0) > 0.06) { S.gzEv = G.t; ev({ type: 'graze', x: b.x, y: b.y }); }
+  if (S.cards.graze) gzAdd(1);
+}
+function gzAdd(n) { if (!S.cards.graze) return; S.gzC += n; const th = S.cards.graze > 1 ? 80 : 120; while (S.gzC >= th) { S.gzC -= th; /* 保留超過門檻的點數 */ const p = G.player; if (p.bombs < bombCap()) { p.bombs++; radio('擦彈充能・炸彈 +1'); } else radio('擦彈充能・加分 ' + addScore(1000).toLocaleString()); } }
 function nearestTarget(b) {
   let best = null, bd = 1e9;
   for (const e of G.enemies) {
@@ -528,12 +577,14 @@ function nearestTarget(b) {
 function hurt() {
   const p = G.player;
   if (S.god || p.inv > 0 || !p.alive || S.dying || S.outcome) return;
-  const sh = p.shield > 0;
-  if (sh) { p.shield--; p.inv = 1.2; radio('護盾抵銷傷害・剩 ' + p.shield); }
-  else { S.hurts++; p.hp--; p.power = Math.max(1, p.power - 1); p.inv = 1.5; S.combo = 0; }
+  const sh = p.shield > 0, J = jet();
+  if (sh) { p.shield--; p.inv = 1.2 + (J.無敵加 || 0); radio('護盾抵銷傷害・剩 ' + p.shield); }
+  else { S.hurts++; if (S.run) S.run.受傷++; p.hp--; p.power = Math.max(1, p.power - 1); p.inv = 1.5 + (J.無敵加 || 0); S.combo = 0; }
   ev({ type: 'playerHit' }); 音效.hurt();
-  /* 受傷時清掉身邊的子彈，避免連續受傷 */
-  for (let i = G.eBullets.length - 1; i >= 0; i--) { const b = G.eBullets[i]; if (Math.hypot(b.x - p.x, b.y - p.y) < 130) EB.kill(i); }
+  /* 受傷時清掉身邊的子彈，避免連續受傷（受傷清彈卡、Su-57 範圍較大） */
+  const cr = S.cards.nova ? 300 : J.受傷清彈 || 130; let cl = 0;
+  for (let i = G.eBullets.length - 1; i >= 0; i--) { const b = G.eBullets[i]; if (Math.hypot(b.x - p.x, b.y - p.y) < cr) { EB.kill(i); cl++; } }
+  if (S.cards.nova) { p.inv += 0.5; ev({ type: 'explode', x: p.x, y: p.y, size: 1 }); if (S.cards.graze) gzAdd(cl); /* 臨界反擊 */ }
   if (p.hp <= 0) { p.hp = 0; S.dying = true; } /* 本步結尾才定案：同一步擊破首領算勝 */
   else if (!sh) radio(p.hp <= 1 ? 'WARNING・裝甲嚴重受損' : '被擊中！裝甲剩 ' + p.hp, true);
 }
@@ -547,19 +598,19 @@ function resolveDeath() {
   if (S.boss) S.boss.ciws = 0; G.hazards.length = 0; pending.length = 0; /* 已判敗：收掉近迫預警，不再出新敵機 */
   ev({ type: 'explode', x: p.x, y: p.y, size: 2 }); 音效.boom(2);
   radio('EJECT！座機被擊落', true);
-  S.overT = 1.8; saveBest();
+  S.overT = 1.8; settle({ 陣亡: true });
 }
 function useBomb() {
   const p = G.player;
   if (G.mode !== 'play' || !p.alive || S.dying || S.outcome || p.bombs <= 0 || S.bombCd > 0) return;
-  p.bombs--; S.bombCd = 1.2; p.inv = Math.max(p.inv, 2);
+  p.bombs--; S.bombCd = 1.2; p.inv = Math.max(p.inv, 2 + 0.5 * (S.cards.bombx | 0));
   ev({ type: 'bomb', x: p.x, y: p.y }); 音效.bomb();
   radio('投彈・清彈');
   clearEB(true);
   for (let i = G.enemies.length - 1; i >= 0; i--) {
     const e = G.enemies[i];
     if (e.inv || e.age < 0 || e.y < -40 || e.y > yMax + 90 || Math.abs(e.x) > 480) continue;
-    e.hp -= e.type === 'boss' ? 120 : 50; e.hit = 0.15;
+    e.hp -= (e.type === 'boss' ? 120 : 50) * (jet().炸彈傷害 || 1) * (1 + 0.6 * (S.cards.bombx | 0)); e.hit = 0.15;
     if (e.hp <= 0) { killEnemy(i, true); if (S.bossDone) break; } /* 首領擊破會清空敵列，不能再讀舊索引 */
   }
 }
@@ -569,26 +620,207 @@ function pickup(it) {
   else if (it.type === 'repair') { if (p.hp < p.maxHp) { p.hp++; radio('維修完成・裝甲 ' + p.hp); } else radio('裝甲已滿・加分 ' + addScore(1000).toLocaleString()); }
   else if (it.type === 'wing') { G.wing = Math.min(30, G.wing + 16); radio('忠誠僚機加入編隊'); }
   else if (it.type === 'shield') { if (p.shield < 2) { p.shield++; radio('護盾啟動・' + p.shield + ' 層'); } else radio('護盾已滿・加分 ' + addScore(1000).toLocaleString()); }
-  else { if (p.bombs < 5) { p.bombs++; radio('炸彈補給・剩 ' + p.bombs); } else radio('炸彈已滿・加分 ' + addScore(1000).toLocaleString()); }
+  else { if (p.bombs < bombCap()) { p.bombs++; radio('炸彈補給・剩 ' + p.bombs); } else radio('炸彈已滿・加分 ' + addScore(1000).toLocaleString()); }
   ev({ type: 'pickup', x: it.x, y: it.y, item: it.type }); 音效.pickup();
 }
 
 /* ───────── 關卡流程 ───────── */
+/* 開始一次出擊（S.mode、G.diff、S.up 由呼叫端先設好） */
 function startGame(stage) {
-  const J = jet(), p = G.player;
-  S.score = 0; S.retries = 0; S.god = S.god && TEST;
-  Object.assign(p, { hp: 5, maxHp: 5, power: 1, bombs: J.炸彈, inv: 0, shield: 0, alive: true }); G.wing = 0; S.wingT = 0; S.gun = false; S.fel = -1;
-  startStage(stage || 0);
+  const p = G.player;
+  S.score = 0; S.retries = 0; S.god = S.god && TEST; S.sortie = true;
+  S.slots = new Set(); S.lastOffer = ''; S.sortieGraze = 0; S.wantPick = null; S.ewSent = 0; S.endAcc = {}; S.endSum = 0; S.endNew = [];
+  S.cards = {}; p.buffs = S.cards; S.gzC = 0; S.chT = S.arcT = undefined; S.regT = 0;
+  S.mod = null; S.modMult = 1; G.mods.fog = 0;
+  makeJ(); const J = jet();
+  Object.assign(p, { hp: 5, maxHp: 5, power: 1, bombs: J.炸彈, inv: 0, shield: 0, alive: true }); p.maxHp = p.hp = maxHpOf();
+  G.wing = 0; S.wingT = 0; S.gun = false; S.fel = -1;
+  /* 開場選卡：無盡 1 張；戰役 1 張，從第 n 關出擊時補到前面關卡應有的張數（每關首領前、過關後各 1 張） */
+  if (S.mode === '無盡') { S.ew = 0; S.seg = -1; S.lastBoss = null; newRun(); pickChain(1, () => startSeg()); }
+  else { const n = stage || 0; pickChain(1 + 2 * n, () => startStage(n)); }
+}
+function pickChain(k, done) { let i = 0; const next = () => { if (++i > k) { done(); return; } openPick('開場', next, 's' + i, { 第: i, 共: k }); }; next(); }
+/* 永久升級套在座機上（只影響這一次出擊） */
+function makeJ() {
+  const B = 機型[G.player.jet], u = S.up || {}, q = k => clamp(u[k] | 0, 0, 5);
+  S.J = { ...B, 拖曳: B.拖曳 * (1 + 0.03 * q('機動')), /* 機動升級對手指拖曳也有效 */ 機砲傷害: B.機砲傷害 * (1 + 0.06 * q('機砲')), 飛彈傷害: B.飛彈傷害 * (1 + 0.08 * q('飛彈')), 移速: B.移速 * (1 + 0.03 * q('機動')),
+    炸彈: B.炸彈 + (q('炸彈') >= 2) + (q('炸彈') >= 4), 炸彈傷害: 1 + 0.2 * q('炸彈'), 無敵加: 0.1 * q('裝甲'), 裝甲加: (q('裝甲') >= 3) + (q('裝甲') >= 5) };
+}
+/* 難度：老手、王牌加新的敵機組合並提高數值；首領追加招式在 bossExtra */
+const 難度倍 = [null, { 彈速: 1.05, 射速: 1.08, 血量: 1.25, 首領: 1.2, 無人機: 0.1 }, { 彈速: 1.1, 射速: 1.16, 血量: 1.5, 首領: 1.35, 無人機: 0.15 }];
+/* 戰役一次出擊約 10 張卡（修正1 決定 3），中後段敵機與首領血量補回來：[敵機, 首領]，各難度共用 */
+const 卡補 = [[1, 1.15], [1.08, 1.25], [1.15, 1.25], [1.22, 1.35], [1.28, 1.35]];
+function campLevel(n) {
+  const [ke, kb] = 卡補[n] || [1, 1];
+  const B0 = 關卡[n], B = { ...B0, diff: { ...B0.diff, 血量: B0.diff.血量 * ke }, 首領血量: Math.round(B0.首領血量 * kb) };
+  const m = 難度倍[S.diffI]; if (!m) return B;
+  const d = B.diff, w = B.waves.slice(), hard = S.diffI > 1;
+  for (const [t, k, o] of B.waves) {
+    if (k === 'su35') w.push([t + 1.6, 'drones', { n: 4, path: 'sine', x: (o.xs[0] || 0) > 0 ? -140 : 140 }]);
+    if (hard && k === 'tu95') w.push([t + 2.5, 'felon', { xs: [o.x > 0 ? -150 : 150] }]);
+    if (hard && k === 'ship') w.push(B.陸地 ? [t + 2, 'drones', { n: 5, path: 'v', x: o.x > 0 ? -120 : 120 }] : [t + 2, 'boat', { n: 2, from: o.x > 0 ? -1 : 1, y: 200 }]);
+  }
+  w.push([40, 'felon', { xs: [-140] }]);
+  if (hard) w.push([64, 'su35', { xs: [-100, 100] }], [82, 'drones', { n: 8, path: 'sweep', from: -1 }]);
+  w.sort((a, b) => a[0] - b[0]);
+  return { ...B, diff: { 彈速: d.彈速 * m.彈速, 射速: d.射速 * m.射速, 血量: d.血量 * m.血量, 無人機開火: Math.min(0.9, d.無人機開火 + m.無人機) }, 首領血量: Math.round(B.首領血量 * m.首領), waves: w };
+}
+/* ───────── 無盡模式：每段 4 波＋首領（第 5、10、15…波），首領隨機不連續重複，場景跟著首領 ───────── */
+const 首領表 = 關卡.map(l => l.首領);
+const 戰況表 = [
+  { 名稱: '疾風', 說明: '敵彈變快・戰功 +20%', 彈速: 1.12, 倍: 1.2 },
+  { 名稱: '濃霧', 說明: '視野變差・戰功 +20%', fog: 0.6, 倍: 1.2 },
+  { 名稱: '精英', 說明: '敵機更耐打・戰功 +25%', 血量: 1.3, 倍: 1.25 },
+  { 名稱: '補給線', 說明: '擊落敵機更常掉道具', 補給: 1, 倍: 1 },
+  { 名稱: '蜂群', 說明: '無人機變多・戰功 +15%', 蜂群: 1, 倍: 1.15 },
+  { 名稱: '重火力', 說明: '敵機開火更頻繁・戰功 +25%', 射速: 1.2, 倍: 1.25 }
+];
+/* 強度隨波數上升；老手、王牌從較後面的強度開始 */
+const endDiff = w => { const m = S.mod || {}, g0 = w + 5 * S.diffI, g = g0 <= 12 ? g0 : 12 + (g0 - 12) * 0.35; /* 12 波後強度放緩：升級滿的座機能撐更久 */ return { 彈速: Math.min(1.75, 1.1 + 0.03 * g) * (m.彈速 || 1), 射速: Math.min(2.8, 1.15 + 0.06 * g) * (m.射速 || 1), 血量: (1.3 + 0.15 * g + 0.03 * Math.max(0, g0 - 12)) * (1 + 0.03 * cardCount()) * (m.血量 || 1), /* 修正1：卡變多（開場＋每 3 波）後血量跟著補 */ 無人機開火: Math.min(0.9, 0.4 + 0.03 * g) }; };
+function startSeg() {
+  S.seg++;
+  const opts = 首領表.filter(k => k !== S.lastBoss), kind = opts[Math.floor(Math.random() * opts.length)], scene = 首領表.indexOf(kind);
+  S.lastBoss = kind;
+  const prev = S.mod; S.mod = null;
+  if (S.seg >= 1) { const o = 戰況表.filter(m => m !== prev); S.mod = o[Math.floor(Math.random() * o.length)]; }
+  S.modMult = S.mod ? S.mod.倍 : 1; G.mods.fog = (S.mod && S.mod.fog) || 0;
+  const B = 關卡[scene], waves = [];
+  for (let k = 0; k < 4; k++) waves.push(...genWave(S.seg * 5 + k + 1, 3 + 14 * k, B));
+  waves.sort((a, b) => a[0] - b[0]);
+  S.L = { ...B, diff: endDiff(S.seg * 5 + 1), 首領時間: 59, 首領血量: Math.round(B.首領血量 * (0.7 + 0.2 * Math.min(3, S.seg + S.diffI) + 0.08 * Math.max(0, S.seg + S.diffI - 3)) * ((S.mod && S.mod.血量) || 1)), waves };
+  startStage(scene);
+  if (S.mod) emit('戰況', { 波: S.ew + 1, 名稱: S.mod.名稱, 說明: S.mod.說明 });
+}
+function genWave(g, t, B) {
+  const R = a => a[Math.floor(Math.random() * a.length)], out = [];
+  const nd = Math.round((5 + Math.min(4, g / 3 | 0)) * (S.mod && S.mod.蜂群 ? 1.5 : 1));
+  const drones = tt => { const p = R(['sweep', 'sine', 'v']); out.push([tt, 'drones', { n: nd, path: p, from: R([-1, 1]), x: R([-130, 0, 130]) }]); };
+  const heavy = ['su35', 'ship']; if (g >= 3) heavy.push('tu95', 'felon'); if (g >= 2 && !B.陸地) heavy.push('boat');
+  const one = tt => {
+    const k = R(heavy), n = 1 + Math.min(2, g / 6 | 0);
+    if (k === 'su35') out.push([tt, 'su35', { xs: Array.from({ length: n }, (_, i) => Math.round(clamp((i - (n - 1) / 2) * 190 + rnd(-60, 60), -260, 260))) }]);
+    else if (k === 'felon') out.push([tt, 'felon', { xs: g >= 8 && n > 1 ? [-140, 140] : [R([-130, 130])] }]);
+    else if (k === 'tu95') out.push([tt, 'tu95', { x: R([-140, 0, 140]) }]);
+    else if (k === 'ship') out.push([tt, 'ship', { x: R([-200, 200]) }]);
+    else out.push([tt, 'boat', { n: 2, from: R([-1, 1]), y: R([160, 220]) }]);
+  };
+  drones(t); one(t + 3.5); drones(t + 7); if (g >= 3) one(t + 9.5); if (g >= 7) drones(t + 11.5); if (g >= 9) one(t + 12.5);
+  return out;
+}
+function endlessNext() { S.clearT = 1e9; if (S.ew % 3 === 0) openPick('無盡', startSeg, 'w' + S.ew); else startSeg(); }
+/* ───────── 強化卡三選一 ───────── */
+const 稀有權重 = [0, 60, 30, 10];
+/* 三張：至少 1 張武器、盡量不同類；能和已持有卡湊成搭配的權重 ×2.5；同一次出擊不連續出現完全相同的組合 */
+const 搭配權重 = 2.5;
+function offer() {
+  const pool = 強化卡.filter(c => (S.cards[c.id] | 0) < c.上限);
+  const w = c => 稀有權重[c.稀有] * (搭配.some(q => (q.a === c.id && S.cards[q.b]) || (q.b === c.id && S.cards[q.a])) ? 搭配權重 : 1);
+  const draw = l => { let tot = 0; for (const c of l) tot += w(c); let x = Math.random() * tot; for (const c of l) { x -= w(c); if (x < 0) return c; } return l[l.length - 1]; };
+  let out = [];
+  for (let tries = 0; tries < 12; tries++) {
+    out = []; const left = pool.slice(), used = new Set();
+    const take = f => { const l = left.filter(f); if (!l.length) return false; const c = draw(l); left.splice(left.indexOf(c), 1); out.push(c); used.add(c.類); return true; };
+    take(c => c.類 === '武器');
+    while (out.length < 3 && left.length) if (!take(c => !used.has(c.類))) take(() => true);
+    if (out.map(c => c.id).sort().join() !== S.lastOffer || pool.length <= 3) break;
+  }
+  /* 重抽到上限仍相同、但還有別的卡：明確換掉一張（保留武器與類別規則） */
+  if (pool.length > 3 && out.map(c => c.id).sort().join() === S.lastOffer) {
+    const rest = pool.filter(c => !out.includes(c)), nW = out.filter(c => c.類 === '武器').length;
+    let best = null, bs = -1;
+    for (let i = 0; i < out.length; i++) for (const c of rest) {
+      if (out[i].類 === '武器' && nW === 1 && c.類 !== '武器') continue; /* 唯一的武器只能換武器 */
+      const others = out.filter((_, j) => j !== i), sc = new Set([...others, c].map(o => o.類)).size * 2 + Math.random(); /* 先看換完後有幾種類別 */
+      if (sc > bs) { bs = sc; best = [i, c]; }
+    }
+    if (best) out[best[0]] = best[1];
+  }
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; } /* 武器卡不固定在第一張 */
+  S.lastOffer = out.map(c => c.id).sort().join();
+  return out;
+}
+function synText(c) {
+  let t = '';
+  for (const q of 搭配) { const o = q.a === c.id ? q.b : q.b === c.id ? q.a : null; if (!o) continue; if (S.cards[o]) return '搭配成立：' + q.名稱 + '（' + q.說明 + '）'; t = t || '搭配' + 卡表[o].名稱 + '→' + q.名稱; }
+  return t;
+}
+const cardCount = () => Object.values(S.cards).reduce((a, b) => a + b, 0);
+const synCount = () => 搭配.filter(q => S.cards[q.a] && S.cards[q.b]).length;
+/* 來源：'開場'（可帶 第／共）、'首領'、'過關'、'無盡'；slot：這次選卡時機的代號，同一次出擊只記一次（重來不重計） */
+function openPick(src, then, slot, extra) {
+  if (S.locked) return;
+  const list = offer();
+  if (!list.length) { then(); return; }
+  const payload = { 來源: src, ...(extra || {}), 卡: list.map(c => ({ id: c.id, 名稱: c.名稱, 類: c.類, 稀有: c.稀有, 說明: c.說明, 層: (S.cards[c.id] | 0) + 1, 上限: c.上限, 搭配: synText(c) })) };
+  S.picking = { list, then, src, slot, payload };
+  if (S.bot) { pickCard(Math.floor(Math.random() * list.length)); return; }
+  G.mode = 'pick'; releaseDrag(); keys.clear(); showScr(null);
+  emit('強化選擇', payload);
+}
+function pickCard(i) {
+  const P = S.picking; if (!P || S.locked) return false;
+  const c = P.list[i | 0]; if (!c) return false;
+  S.picking = null; applyCard(c.id);
+  if (P.slot && !S.slots.has(P.slot)) { S.slots.add(P.slot); 成長.記錄選卡(); } /* 選定時就登記戰績與每日任務 */
+  if (G.mode === 'pick') G.mode = 'play';
+  P.then(); return true;
+}
+function applyCard(id) {
+  const C = S.cards, p = G.player; C[id] = (C[id] | 0) + 1;
+  if (id === 'armor') { p.maxHp = maxHpOf(); p.hp = p.maxHp; }
+  else if (id === 'wing') G.wing = 30;
+  else if (id === 'reserve') p.bombs = Math.min(bombCap(), p.bombs + 1);
+  else if (id === 'repair') p.hp = Math.min(p.maxHp, p.hp + 2);
+  ev({ type: 'card', id });
+  radio('強化：' + 卡表[id].名稱 + (C[id] > 1 ? ' ×' + C[id] : ''));
+}
+/* ───────── 戰功結算：每段（一關的一次嘗試／一次無盡）只結一次 ───────── */
+const 擊落權重 = { drone: 1, interceptor: 3, felon: 4, boat: 2, gunship: 6, warship: 4 };
+function newRun() { S.run = { 擊落: 0, 擊落分: 0, su57: 0, su: 0, 首領: 0, 首領種類: [], 擦彈: 0, 炸彈清彈: 0, 受傷: 0, 連擊: 0, modExtra: 0, t0: G.t, done: false }; }
+function track(e) {
+  const r = S.run; if (!r || r.done) return;
+  r.連擊 = Math.max(r.連擊, S.combo);
+  if (e.type === 'boss') { r.首領++; r.首領種類.push(e.kind); return; }
+  const w = 擊落權重[e.type] || 1; r.擊落++; r.擊落分 += w; r.modExtra += w * (S.modMult - 1);
+  if (e.type === 'felon') r.su57++;
+  if (e.type === 'felon' || e.type === 'interceptor') r.su++;
+}
+/* 無盡：到達＝正在打的那一波（首領剛擊破、下一段還沒開始時＝已完成波數） */
+const 到達波 = () => S.mode === '無盡' ? (S.bossDone ? S.ew : S.ew + 1) : 0;
+/* chunk＝無盡每 5 波的增量保存：只入帳，不送「結算」事件；最後一次結算時把各段加總顯示 */
+function settle(o = {}, chunk) {
+  const r = S.run; if (!r || r.done || S.locked) return null; r.done = true;
+  saveBest();
+  const 無 = S.mode === '無盡', 到達 = 到達波();
+  const res = 成長.結算({ 模式: S.mode, 難度: G.diff, 關: G.stage, 新出擊: S.sortie, 擊落: r.擊落, 擊落分: r.擊落分, su57: r.su57, su: r.su, 首領: r.首領, 首領種類: r.首領種類,
+    秒: G.t - r.t0, 本局卡: cardCount(), 搭配: synCount(), 連擊: r.連擊, 擦彈: r.擦彈, 擦彈局: S.sortieGraze, 炸彈清彈: r.炸彈清彈, 受傷: r.受傷,
+    波: 無 ? S.ew : 0, 到達, 波段: 無 ? S.ew - S.ewSent : 0, 分數: S.score, 戰功卡: S.cards.merit | 0, 戰況倍率: 無 ? S.modMult || 1 : 1, /* 無盡每 5 波一段，整段同一個戰況，直接用它的倍率（零擊落也有加成） */ ...o });
+  S.sortie = false;
+  let 明細 = res.明細, 合計 = res.合計, 新解鎖 = res.新解鎖;
+  if (無) {
+    S.ewSent = S.ew;
+    for (const [k, v] of res.明細) S.endAcc[k] = (S.endAcc[k] || 0) + v;
+    S.endSum += res.合計; S.endNew.push(...res.新解鎖);
+    if (chunk) return res;
+    明細 = Object.entries(S.endAcc); 合計 = S.endSum; 新解鎖 = S.endNew;
+  }
+  S.lastMerit = 合計;
+  const txt = '戰功 +' + 合計.toLocaleString();
+  for (const id of ['rMerit', 'oMerit', 'cMerit']) $(id).textContent = txt;
+  emit('結算', { 模式: S.mode, 難度: G.diff, 關: G.stage, 波: S.ew, 到達, 勝: !!o.過關, 分數: S.score, 擊落: r.擊落, 戰功: { 明細, 合計 }, 新解鎖 });
+  return res;
 }
 function startStage(n) {
   const p = G.player, J = jet();
   G.stage = n;
+  if (S.mode !== '無盡') { S.L = campLevel(n); newRun(); }
   G.enemies.length = 0; pending.length = 0; PB.clear(); EB.clear(); IT.clear(); G.hazards.length = 0; timers.length = 0;
   for (const k in groups) delete groups[k];
   Object.assign(p, { x: 0, y: 800, vx: 0, alive: true, inv: 2 });
   p.bombs = Math.max(p.bombs, J.炸彈);
-  p.power = Math.max(p.power, Math.min(4, n + 1)); /* 進關火力下限：直接選後面關卡或陣亡重來，不會只剩 1 級 */
-  S.snap = { score: S.score, power: p.power, bombs: p.bombs, kills: S.kills, shield: p.shield, wing: G.wing, gun: S.gun, fel: S.fel };
+  if (S.mode !== '無盡') p.power = Math.max(p.power, Math.min(4, n + 1)); /* 進關火力下限：直接選後面關卡或陣亡重來，不會只剩 1 級 */
+  S.snap = { score: S.score, power: p.power, bombs: p.bombs, kills: S.kills, shield: p.shield, wing: G.wing, gun: S.gun, fel: S.fel, cards: { ...S.cards }, regT: S.regT, gzC: S.gzC, chT: S.chT, arcT: S.arcT };
+  S.booms.length = 0; S.picking = null; S.wantPick = null; S.bossPick = false;
   S.stageT = 0; S.wave = 0; S.boss = null; S.bossDone = false; S.clearT = 0; S.overT = 0;
   S.result = false; S.combo = 0; S.comboT = 0; S.maxCombo = 0; S.kills = 0; S.splash = 0; S.fireT = 0; S.mslT = 0.5; S.bombCd = 0; S.foxT = -99;
   S.outcome = null; S.dying = false; S.hugT = 0; S.hurts = 0; S.won = false; S.settled = false; S.star = 0; S.bonus = 0; S.newPaint = null;
@@ -599,30 +831,37 @@ function startStage(n) {
   contactT = 0; $('contact').innerHTML = ''; $('contact').classList.add('hidden');
   radioBox.innerHTML = ''; lastRadio = '';
   ev({ type: 'stage', stage: n });
-  banner(lv().名稱, lv().天候 + '・首領：' + lv().首領名稱, false, 2.6);
+  if (S.mode === '無盡') banner('WAVE ' + (S.ew + 1), (S.mod ? '戰況：' + S.mod.名稱 + '・' + S.mod.說明 : '無盡模式') + '｜首領：' + lv().首領名稱, !!S.mod, 3.2);
+  else banner(lv().名稱, (G.diff !== '一般' ? G.diff + '・' : '') + lv().天候 + '・首領：' + lv().首領名稱, false, 2.6);
   radio('AWACS：' + lv().開場);
   音效.bgm(n);
 }
 function retryStage() {
+  if (G.mode === 'title' || G.mode === 'loading' || G.mode === 'pick') return;
+  if (S.mode === '無盡') { settle(); if (G.mode === 'pause' || G.mode === 'over') G.mode = 'play'; startGame(); return; } /* 無盡：重新開一局 */
   const p = G.player, s = S.snap;
-  settleWin(); saveBest();
+  settleWin(); settle();
   S.score = s.score;
   S.retries++;
+  S.cards = { ...s.cards }; p.buffs = S.cards; p.maxHp = maxHpOf(); /* 強化卡回到入關時 */
   Object.assign(p, { hp: p.maxHp, power: Math.max(1, s.power), bombs: Math.max(s.bombs, jet().炸彈), shield: s.shield || 0 });
   G.wing = s.wing || 0; S.wingT = 0; S.gun = s.gun; S.fel = s.fel; /* 回到入關時的護盾、僚機與掉落輪次 */
+  S.regT = s.regT || 0; S.gzC = s.gzC || 0; S.chT = s.chT; S.arcT = s.arcT; /* 卡片計時與充能也回到入關時 */
   startStage(G.stage);
 }
 /* 宣告勝利當下就登記星等與關卡解鎖（勝利動畫中回標題或重來也算過關） */
 function registerWin() {
   if (S.won) return; S.won = true;
   /* 星等：過關 1 顆、沒有重來再 1 顆、受傷 2 次以內再 1 顆；累積星數解鎖塗裝 */
-  const star = 1 + (S.retries === 0 ? 1 : 0) + (S.hurts <= 2 ? 1 : 0), had = totalStars();
-  if (!S.bot || TEST) saveStars(G.stage, star);
-  S.star = star; S.newPaint = 塗裝.find(q => q.星 > had && q.星 <= totalStars()) || null;
+  const star = 1 + (S.retries === 0 ? 1 : 0) + (S.hurts <= 2 ? 1 : 0);
+  const a = 成長.星(G.diff); a[G.stage] = Math.max(a[G.stage] | 0, star);
+  S.star = star;
+  const res = settle({ 過關: true, 星: star, 全破: a.every(v => v > 0) });
+  S.newPaint = (res && res.新解鎖.find(n => n.種類 === '塗裝')) || null;
 }
 /* 結清：場上道具收下、裝甲加分、最高分；同一場勝利只做一次 */
 function settleWin() {
-  if (S.settled || S.outcome !== 'win') return; S.settled = true;
+  if (S.settled || S.outcome !== 'win' || S.mode === '無盡') return; S.settled = true; /* 裝甲加分只屬於戰役 */
   while (G.items.length) { pickup(G.items[G.items.length - 1]); IT.kill(G.items.length - 1); }
   S.bonus = G.player.hp * 2000 * (G.stage + 1);
   S.score += S.bonus;
@@ -648,40 +887,52 @@ function showResult() {
   $('banner').classList.add('hidden'); bannerT = 0;
 }
 function nextStage() {
-  if (!S.result) return;
+  if (!S.result || S.picking || G.mode !== 'play') return;
   if (G.stage >= LAST) {
     G.mode = 'clear'; saveBest();
     $('cScore').textContent = S.score.toLocaleString();
-    $('cBest').textContent = '最高分 ' + S.best.toLocaleString();
+    $('cBest').textContent = '最高分 ' + Math.max(S.best, 成長.最高分()).toLocaleString();
     showScr('scrClear'); 音效.bgmStop();
     radio('RTB・全機返航');
     return;
   }
   G.player.hp = Math.min(G.player.maxHp, G.player.hp + 1); S.retries = 0;
-  startStage(G.stage + 1);
+  const n = G.stage + 1;
+  openPick('過關', () => startStage(n), 'c' + G.stage);
 }
-/* 寫入前先重讀：同時開兩個分頁時，較低的分數不會蓋掉較高的 */
-function saveBest() {
-  const raw = store.get('best', 0), saved = okNum(raw);
-  S.best = Math.max(okNum(S.best), okNum(S.score), saved);
-  if (S.best > saved || String(raw) !== String(saved)) store.set('best', S.best); /* 異常值也一併蓋掉 */
+/* 最高分存在 成長.js（結算時寫入，跨分頁取高）；這裡只記本頁看過的最高 */
+function saveBest() { S.best = Math.max(okNum(S.best), okNum(S.score), 成長.最高分()); if (!S.locked && G.mode !== 'title' && G.mode !== 'loading') 成長.記分(S.score, S.mode); } /* 結清加分後也寫入：畫面、標題、存檔一致 */
+/* 標題：套用 成長.js 的座機與塗裝選擇 */
+function applyTitle() {
+  const s = 成長.設定(), u = 成長.解鎖狀態();
+  const j = okJet(s.機型) && u.座機[s.機型] && u.座機[s.機型].開 ? s.機型 : 'f16';
+  G.player.jet = j; G.player.bombs = 機型[j].炸彈; G.player.paint = 成長.塗裝色(s.塗裝);
+  saveBest(); $('tBest').textContent = S.best.toLocaleString();
 }
-window.addEventListener('storage', e => { if (e.key === SK + 'best') { S.best = Math.max(S.best, okNum(e.newValue)); $('tBest').textContent = S.best.toLocaleString(); if (e.newValue !== null) heal(saveBest); } });
-/* 兩個分頁同時存檔時，後寫的會蓋掉先寫的：收到別頁的寫入後，自己記得的較高就補寫回去（只往高寫，不會互相觸發不停） */
-function heal(f) { f(); setTimeout(f, 400); }
+成長.on('擁有', () => { const w = S.waitOwn; S.waitOwn = null; if (w && G.mode === 'title') begin(w.o); }); /* 等擁有權時按了出擊：拿到後接著出擊 */
+成長.on('更新', () => { if (G.mode === 'title' || G.mode === 'loading') applyTitle(); });
+/* 決定 1：別的分頁接手 → 立刻停止遊戲；未結算的這一局放棄（成長.js 已停止所有寫入） */
+成長.on('被接手', () => {
+  S.locked = true; if (S.run) S.run.done = true; S.picking = null; S.wantPick = null; S.bot = false;
+  releaseDrag(); keys.clear(); if (G.mode !== 'loading') G.mode = 'pause';
+  showScr('locked'); 音效.bgmStop();
+  lastMode = 'locked'; emit('模式', { mode: 'locked' }); /* 背景分頁可能不跑 rAF，直接送 */
+});
 function toTitle() {
-  settleWin(); saveBest(); releaseDrag();
+  if (S.locked) return;
+  if (G.mode === 'pick') { S.picking = null; G.mode = 'play'; }
+  settleWin(); if (G.mode === 'play' || G.mode === 'pause') settle(); saveBest(); releaseDrag();
   G.mode = 'title'; S.bot = false; S.god = false; S.speed = 1;
   G.enemies.length = 0; pending.length = 0; PB.clear(); EB.clear(); IT.clear(); G.hazards.length = 0;
   Object.assign(G.player, { x: 0, y: 700, vx: 0, alive: true, inv: 0, hp: 5, power: 1, shield: 0 }); G.wing = 0; S.wingT = 0; S.boss = null; timers.length = 0;
-  G.player.bombs = jet().炸彈;
-  $('tBest').textContent = S.best.toLocaleString();
-  showScr('scrTitle'); refreshOpts(); 音效.bgmStop();
+  S.J = null; S.L = null; S.cards = {}; G.player.buffs = S.cards; S.picking = null; G.mods.fog = 0; S.mod = null;
+  applyTitle();
+  showScr('scrTitle'); 音效.bgmStop();
 }
 
 /* ───────── 固定步長更新 ───────── */
 function step(dt) {
-  if (G.mode === 'pause' || G.mode === 'loading') return;
+  if (S.locked || G.mode === 'pause' || G.mode === 'loading' || G.mode === 'pick') return;
   G.t += dt;
   if (G.mode === 'title' || G.mode === 'clear') { G.scroll += 40 * dt; return; }
   if (G.mode === 'over') { G.scroll += lv().捲動 * 0.5 * dt; return; }
@@ -696,9 +947,16 @@ function step(dt) {
     S.stageT += dt;
     const W = lv().waves;
     while (S.wave < W.length && W[S.wave][0] <= S.stageT) spawnWave(W[S.wave++]);
-    if (!S.boss && S.stageT >= lv().首領時間) spawnBoss();
+    if (!S.boss && S.stageT >= lv().首領時間 && !S.wantPick) {
+      if (S.mode !== '無盡' && !S.bossPick) { S.bossPick = true; S.wantPick = { src: '首領', slot: 'b' + G.stage }; } /* 戰役：首領出現前選 1 張 */
+      else spawnBoss();
+    }
+    if (S.mode === '無盡') { /* 波數：下一波開始時，上一波算完成；每 3 波選一次強化 */
+      const k = clamp(Math.floor((S.stageT - 3) / 14), 0, 4), ew = S.seg * 5 + k;
+      if (ew > S.ew) { S.ew = ew; S.L.diff = endDiff(S.ew + 1); if (S.ew % 3 === 0) S.wantPick = { src: '無盡', slot: 'w' + S.ew }; }
+    }
   }
-  if (S.bossDone && !S.result) { S.clearT -= dt; if (S.clearT <= 0) showResult(); }
+  if (S.bossDone && !S.result) { S.clearT -= dt; if (S.clearT <= 0) { if (S.mode === '無盡') { endlessNext(); return; } showResult(); } }
   /* 結算倒數：失焦或分頁隱藏時不走 */
   if (S.result) { if (S.bot || (!unfocused && !document.hidden)) S.resultT -= dt; $('rAuto').textContent = Math.max(0, Math.ceil(S.resultT)) + ' 秒後自動' + (G.stage >= LAST ? '完成' : '出擊'); if (S.resultT <= 0) nextStage(); return; }
 
@@ -709,6 +967,7 @@ function step(dt) {
   for (let i = G.enemies.length - 1; i >= 0; i--) {
     const e = G.enemies[i];
     if (!updEnemy(e, dt)) { G.enemies.splice(i, 1); continue; }
+    if (e.burn > 0) { e.burn -= dt; if (hittable(e)) { e.hp -= e.burnD * dt; if (e.hp <= 0) { killEnemy(i, true); if (S.bossDone) break; continue; } } }
     if (p.alive && !e.sea && e.age >= 0 && !e.inv && (e.x - p.x) ** 2 + (e.y - p.y) ** 2 < (e.r * 0.65 + 9) ** 2) hurt();
   }
 
@@ -716,6 +975,7 @@ function step(dt) {
   S.hitEv -= dt;
   for (let i = G.pBullets.length - 1; i >= 0; i--) {
     const b = G.pBullets[i];
+    if (b.type === 'arc') { if ((b.life -= dt) <= 0) PB.kill(i); continue; } /* 電弧只是畫面 */
     b.life -= dt;
     if (b.type === 'missile') {
       if (!b.tgt || !G.enemies.includes(b.tgt)) b.tgt = nearestTarget(b);
@@ -739,10 +999,13 @@ function step(dt) {
     for (let j = G.enemies.length - 1; j >= 0; j--) {
       const e = G.enemies[j];
       if (e.age < 0 || e.y < -40 || e.y > yMax + 130 || Math.abs(e.x) > 480 || (e.type === 'interceptor' && e.phase === 0)) continue;
+      if (b.hits && b.hits.includes(e.id)) continue; /* 穿甲彈不重複打同一架 */
       if (hitTest(e, b.x, b.y, b.type === 'missile' ? 8 : 4)) {
-        PB.kill(i);
+        const through = b.pierce > 0 && e.type !== 'boss' && !e.inv;
+        if (through) { b.pierce--; (b.hits || (b.hits = [])).push(e.id); } else PB.kill(i);
         if (e.inv || (e.type === 'boss' && S.outcome === 'lose')) break; /* 玩家已陣亡，首領不能再被擊破 */
         e.hp -= b.dmg; e.hit = 0.08;
+        if (S.cards.burn && b.burn) { e.burn = 3; e.burnD = 3 * S.cards.burn; }
         if (S.hitEv <= 0 || b.type === 'missile') { S.hitEv = 0.05; ev({ type: 'hit', x: b.x, y: b.y }); 音效.hit(); }
         const bx = b.x, by = b.y, splash = b.type === 'missile' ? jet().飛彈爆風 : 0;
         if (e.hp <= 0) killEnemy(j, true);
@@ -750,15 +1013,29 @@ function step(dt) {
           ev({ type: 'explode', x: bx, y: by, size: 1 });
           for (let q = G.enemies.length - 1; q >= 0; q--) { const o = G.enemies[q]; if (o === e || o.inv || o.age < 0 || o.type === 'boss' || (o.type === 'interceptor' && o.phase === 0) || Math.hypot(o.x - bx, o.y - by) > splash + o.r) continue; o.hp -= b.dmg / 2; o.hit = 0.08; if (o.hp <= 0) killEnemy(q, true); }
         }
+        if (through && S.cards.arc && S.cards.pierce && !S.bossDone) arcChain(bx, by, 1, 2, e); /* 導電穿甲 */
         break;
       }
     }
   }
 
+  /* 擊落引爆（可連鎖，每步最多 24 次） */
+  for (let n = 0; S.booms.length && n < 24 && !S.bossDone; n++) {
+    const q = S.booms.shift(); ev({ type: 'explode', x: q.x, y: q.y, size: 1 });
+    for (let j = G.enemies.length - 1; j >= 0; j--) { const o = G.enemies[j]; if (!hittable(o) || Math.hypot(o.x - q.x, o.y - q.y) > q.r + o.r) continue; o.hp -= q.d; o.hit = 0.08; if (o.hp <= 0) { killEnemy(j, true); if (S.bossDone) break; } }
+  }
+  if (S.booms.length > 24) S.booms.length = 0;
+
   /* 敵彈 */
   /* 先全部移動、移除出界彈，再找第一顆命中彈；hurt() 會清掉身邊多顆彈，所以命中後就離開迴圈 */
+  const jr = S.cards.jammer && p.alive ? 160 + 60 * S.cards.jammer : 0, esh = jr && S.cards.regen; /* 反飛彈干擾；電子護盾 */
   for (let i = G.eBullets.length - 1; i >= 0; i--) {
     const b = G.eBullets[i];
+    if (jr) {
+      const d2 = (b.x - p.x) ** 2 + (b.y - p.y) ** 2;
+      if (d2 < jr * jr && b.home > 0 && !(b.jm & 1)) { b.jm |= 1; b.home = 0; b.vx *= 0.7; b.vy *= 0.7; }
+      if (esh && d2 < 110 * 110 && !(b.jm & 2)) { b.jm |= 2; if (Math.random() < 0.3) { EB.kill(i); continue; } }
+    }
     if (b.home > 0 && p.alive) { b.home -= dt; const sp = Math.hypot(b.vx, b.vy); let an = Math.atan2(b.vy, b.vx), da = Math.atan2(p.y - b.y, p.x - b.x) - an; da = Math.atan2(Math.sin(da), Math.cos(da)); an += clamp(da, -b.turn * dt, b.turn * dt); b.vx = Math.cos(an) * sp; b.vy = Math.sin(an) * sp; }
     b.x += b.vx * dt; b.y += b.vy * dt;
     if (!inField(b) && (b.y < -400 || !seen(b.x, b.y))) EB.kill(i);
@@ -766,7 +1043,9 @@ function step(dt) {
   if (p.alive && p.inv <= 0) {
     for (let i = 0; i < G.eBullets.length; i++) {
       const b = G.eBullets[i];
-      if ((b.x - p.x) ** 2 + (b.y - p.y) ** 2 < (b.r + 9) ** 2) { EB.kill(i); hurt(); break; }
+      const d2 = (b.x - p.x) ** 2 + (b.y - p.y) ** 2;
+      if (d2 < (b.r + 9) ** 2) { EB.kill(i); hurt(); break; }
+      if (!b.gz && d2 < (b.r + 34) ** 2) { b.gz = 1; graze(b); } /* 擦彈 */
     }
   }
 
@@ -777,18 +1056,20 @@ function step(dt) {
     const it = G.items[i]; it.age += dt;
     const dx = p.x - it.x, dy = p.y - it.y, d = Math.hypot(dx, dy);
     if (p.alive && !S.dying && d < 34) { pickup(it); IT.kill(i); continue; } /* 先拾取：完全重疊時 d＝0，不能拿來除 */
-    if (p.alive && !S.dying && d > 0 && d < 120) { it.x += dx / d * 420 * dt; it.y += dy / d * 420 * dt; }
+    if (p.alive && !S.dying && d > 0 && d < 120 * (1 + 0.8 * (S.cards.magnet | 0))) { it.x += dx / d * 420 * dt; it.y += dy / d * 420 * dt; }
     else { it.y += 70 * dt; it.x += Math.sin(it.age * 2) * 20 * dt; }
     if (it.y > 1000 && !seen(it.x, it.y)) IT.kill(i);
   }
 
   resolveDeath();
+  /* 選卡放在本步傷害與死亡判定之後：同一步陣亡就不選 */
+  if (S.wantPick) { const w = S.wantPick; S.wantPick = null; if (p.alive && S.outcome !== 'lose') openPick(w.src, () => {}, w.slot); }
   if (!p.alive && S.overT > 0) {
     S.overT -= dt;
     if (S.overT <= 0) {
       saveBest();
-      if (S.bot) { retryStage(); return; }
-      G.mode = 'over'; $('oScore').textContent = S.score.toLocaleString(); showScr('scrOver'); 音效.bgmStop();
+      if (S.bot) { if (S.mode === '無盡') S.log.push({ 波: S.ew, 到達: 到達波(), 分: S.score, 段: S.seg }); retryStage(); return; }
+      G.mode = 'over'; $('oScore').textContent = S.score.toLocaleString(); $('oWave').textContent = S.mode === '無盡' ? '到達第 ' + 到達波() + ' 波' : ''; showScr('scrOver'); 音效.bgmStop();
     }
   }
 }
@@ -833,31 +1114,44 @@ if (TEST) {
       if (!okJet(j)) throw new Error('bot：機型只能是 ' + Object.keys(機型).join('、') + '，收到 ' + o.jet);
       G.player.jet = j; G.player.bombs = 機型[j].炸彈;
     }
+    const d = o.diff ?? '一般'; if (!難度表.includes(d)) throw new Error('bot：難度只能是 ' + 難度表.join('、') + '，收到 ' + d);
+    G.diff = d; S.diffI = 難度表.indexOf(d); S.mode = o.mode === '無盡' ? '無盡' : '戰役';
+    const u = o.up; S.up = u && typeof u === 'object' ? u : Object.fromEntries(['機砲', '飛彈', '裝甲', '機動', '炸彈'].map(k => [k, clamp(u | 0, 0, 5)]));
+    S.log = []; S.picking = null; if (G.mode === 'pick' || G.mode === 'pause' || G.mode === 'over') G.mode = 'play';
     音效.bgmStop();
     startGame(clamp(o.stage | 0, 0, LAST));
-    return '自動試玩：第 ' + (G.stage + 1) + ' 關，god=' + S.god;
+    for (const id of o.cards || []) if (卡表[id]) applyCard(id); else throw new Error('bot：沒有這張卡 ' + id);
+    if (S.snap) S.snap.cards = { ...S.cards };
+    return '自動試玩：' + S.mode + '・' + G.diff + '・第 ' + (G.stage + 1) + ' 關，god=' + S.god;
   };
   window.__test = {
     S, G,
-    status: () => ({ mode: G.mode, stage: G.stage, t: +S.stageT.toFixed(1), score: S.score, hp: G.player.hp, power: G.player.power, bombs: G.player.bombs, enemies: G.enemies.length, eb: G.eBullets.length, pb: G.pBullets.length, boss: S.boss ? Math.round(S.boss.hp) : null, result: S.result }),
+    status: () => ({ mode: G.mode, 模式: S.mode, diff: G.diff, ew: S.ew, seg: S.seg, cards: cardCount(), run: S.run && { ...S.run }, stage: G.stage, t: +S.stageT.toFixed(1), score: S.score, hp: G.player.hp, power: G.player.power, bombs: G.player.bombs, enemies: G.enemies.length, eb: G.eBullets.length, pb: G.pBullets.length, boss: S.boss ? Math.round(S.boss.hp) : null, result: S.result }),
     kill: () => { S.god = false; G.player.inv = 0; G.player.shield = 0; G.player.hp = 1; hurt(); },
     skip: t => { S.stageT = t; },
-    retry: retryStage, title: toTitle, next: nextStage, start: startGame, bomb: useBomb, step: () => step(DT), hitTest
+    retry: retryStage, title: toTitle, next: nextStage, start: startGame, bomb: useBomb, step: () => step(DT), hitTest,
+    pick: pickCard, picking: () => S.picking && S.picking.list.map(c => c.id), payload: () => S.picking && S.picking.payload, card: applyCard, cardsNow: () => ({ ...S.cards }), openPick, 成長, log: () => S.log, settle, on: (n, f) => 遊戲.on(n, f), seg: n => { S.seg = n - 1; S.ew = n * 5; startSeg(); }
   };
 }
 
 /* ───────── 輸入 ───────── */
 const keys = new Set();
 window.addEventListener('keydown', e => {
+  /* 遊戲外（標題、子頁、結算…）焦點在互動元件上：完全交給瀏覽器，讓 Enter／空白鍵照常按那個按鈕 */
+  const onCtl = e.target && e.target.closest && e.target.closest('button, a, input, select, textarea, [role="dialog"]');
+  if (onCtl && G.mode !== 'play' && (e.code === 'Space' || e.code === 'Enter')) return;
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
-  if (e.code === 'Space') { if (G.mode === 'play') useBomb(); else if (G.mode === 'title') begin(); }
+  if (S.locked) return;
+  const quick = G.mode === 'title' && !onCtl && !pageOpen();
+  if (e.code === 'Space') { if (G.mode === 'play') useBomb(); else if (quick) begin(); }
   else if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
-  else if (e.code === 'Enter') { if (G.mode === 'title') begin(); else if (S.result) nextStage(); }
-  else if (G.mode === 'title' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) { const ids = Object.keys(機型); selectJet(ids[(ids.indexOf(G.player.jet) + (e.code === 'ArrowLeft' ? 2 : 1)) % 3]); }
+  else if (e.code === 'Enter') { if (quick) begin(); else if (S.result && G.mode === 'play') nextStage(); }
+  else if (G.mode === 'title' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) { const u = 成長.解鎖狀態().座機, ids = Object.keys(機型).filter(k => u[k] && u[k].開), i = Math.max(0, ids.indexOf(G.player.jet)); 成長.選擇({ 機型: ids[(i + (e.code === 'ArrowLeft' ? ids.length - 1 : 1)) % ids.length] }); }
 });
 window.addEventListener('keyup', e => keys.delete(e.code));
+const pageOpen = () => { const pg = document.getElementById('page'); return !!(pg && pg.classList && !pg.classList.contains('hidden')); };
 let unfocused = false;
 window.addEventListener('blur', () => { keys.clear(); unfocused = true; releaseDrag(); autoPause(); });
 window.addEventListener('focus', () => { unfocused = false; });
@@ -889,6 +1183,7 @@ document.addEventListener('dblclick', e => e.preventDefault());
 document.addEventListener('contextmenu', e => e.preventDefault());
 
 function togglePause() {
+  if (S.locked) return;
   if (G.mode === 'play' && !S.result) { G.mode = 'pause'; releaseDrag(); showScr('scrPause'); syncMute(); }
   else if (G.mode === 'pause') { G.mode = 'play'; releaseDrag(); showScr(null); }
 }
@@ -901,13 +1196,28 @@ tap('btnRetry', retryStage);
 tap('btnTitleP', toTitle); tap('btnTitleO', toTitle); tap('btnTitleC', toTitle);
 tap('btnNext', nextStage);
 tap('btnStart', () => begin());
-for (const id of ['btnMute', 'btnMute2', 'btnMute3']) tap(id, () => { 音效.toggle(); syncMute(); });
+for (const id of ['btnMute', 'btnMute3']) tap(id, () => { 音效.toggle(); syncMute(); }); /* #btnMute2 由 機庫.js 透過 遊戲.靜音() 控制 */
 $('btnBomb').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); useBomb(); });
-function begin() { if (G.mode !== 'title') return; 音效.resume(); startGame(startAt); if (startAt) { G.player.power = Math.min(4, 1 + startAt); S.snap.power = G.player.power; } }
+/* 出擊：讀 成長.js 的選擇（可用參數覆蓋 模式／難度／關／機型），未解鎖的退回預設 */
+function begin(o) {
+  if (G.mode !== 'title' || S.locked) return false;
+  if (!window.__機庫ready) { console.info('介面載入中，暫不出擊'); return false; } /* H2：選卡介面還沒好就不出擊 */
+  if (!成長.已擁有()) { if (!成長.被接手()) S.waitOwn = { o }; return false; } /* 存檔擁有權還沒確認：短暫等待，拿到後自動出擊 */
+  音效.resume();
+  const s = { ...成長.設定(), ...(o && typeof o === 'object' ? o : {}) }, u = 成長.解鎖狀態();
+  if (okJet(s.機型) && u.座機[s.機型] && u.座機[s.機型].開) G.player.jet = s.機型;
+  G.player.paint = 成長.塗裝色(s.塗裝);
+  G.diff = 難度表.includes(s.難度) && u.難度[s.難度].開 ? s.難度 : '一般'; S.diffI = 難度表.indexOf(G.diff);
+  S.mode = s.模式 === '無盡' && u.模式.無盡.開 ? '無盡' : '戰役';
+  S.up = 成長.機型升級(G.player.jet);
+  const st = clamp(s.關 | 0, 0, LAST);
+  startGame(u.關[G.diff][st] ? st : 0);
+  return true;
+}
 function syncMute() {
   const m = 音效.muted;
   $('btnMute').textContent = m ? 'MUTE' : 'SND'; $('btnMute').classList.toggle('off', m);
-  $('btnMute2').textContent = $('btnMute3').textContent = m ? '音效：關' : '音效：開';
+  $('btnMute3').textContent = m ? '音效：關' : '音效：開';
 }
 
 /* ───────── 介面 ───────── */
@@ -959,79 +1269,33 @@ function hudUpdate(dt) {
   if (G.mode !== 'play' && G.mode !== 'pause') return;
   setTxt('hScore', S.score.toLocaleString());
   setTxt('hBest', Math.max(S.best, S.score).toLocaleString());
-  setTxt('hStage', 'STG ' + (G.stage + 1));
+  setTxt('hStage', S.mode === '無盡' ? 'WAVE ' + 到達波() : 'STG ' + (G.stage + 1)); /* 和結算共用：清場轉場中仍顯示剛完成的那一波 */
   const t = Math.floor(S.stageT); setTxt('hTime', String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'));
   setTxt('hPow', 'Lv' + p.power + (p.power >= 5 ? ' MAX' : ''));
   setTxt('hBomb', '×' + p.bombs);
   setTxt('hCombo', S.combo >= 2 ? '連擊 ' + S.combo + '  ×' + mult() : '');
   const hpKey = p.hp + '/' + p.maxHp;
-  if (cache.hp !== hpKey) { cache.hp = hpKey; hpSegs.forEach((s, i) => s.classList.toggle('on', i < p.hp)); hpBox.classList.toggle('low', p.hp <= 1); }
-  const msl = p.power >= jet().飛彈等級; if (cache.msl !== msl) { cache.msl = msl; $('hMsl').classList.toggle('off', !msl); }
+  if (cache.hp !== hpKey) {
+    cache.hp = hpKey;
+    while (hpSegs.length < p.maxHp) { const s = document.createElement('i'); hpBox.append(s); hpSegs.push(s); } /* 複合裝甲、裝甲升級會超過 5 格 */
+    hpSegs.forEach((s, i) => { s.hidden = i >= p.maxHp; s.classList.toggle('on', i < p.hp); }); hpBox.classList.toggle('low', p.hp <= 1);
+  }
+  const msl = p.power >= jet().飛彈等級 || !!S.cards.multi; if (cache.msl !== msl) { cache.msl = msl; $('hMsl').classList.toggle('off', !msl); }
   const mn = jet().飛彈名; if (cache.mn !== mn) { cache.mn = mn; $('hMslN').textContent = mn; }
-  const bf = G.wing > 0 ? '僚機 ' + Math.ceil(G.wing) + 's' : ''; if (cache.bf !== bf) { cache.bf = bf; $('hBuff').textContent = bf; }
+  const bf = G.wing > 0 ? (S.cards.wing ? '僚機 常駐' : '僚機 ' + Math.ceil(G.wing) + 's') : ''; if (cache.bf !== bf) { cache.bf = bf; $('hBuff').textContent = bf; }
   const empty = p.bombs <= 0; if (cache.bempty !== empty) { cache.bempty = empty; $('btnBomb').classList.toggle('empty', empty); }
   const bs = !!S.boss && S.boss.age > 1;
   if (cache.boss !== bs) { cache.boss = bs; $('bossbar').classList.toggle('hidden', !bs); }
   if (bs) { const r = (S.boss.hp / S.boss.maxHp).toFixed(3); if (cache.bossR !== r) { cache.bossR = r; $('bossFill').style.transform = 'scaleX(' + r + ')'; } }
 }
 
-/* 標題選機卡 */
-function buildJets() {
-  const box = $('jets');
-  for (const [id, J] of Object.entries(機型)) {
-    const b = document.createElement('button'); b.className = 'jet'; b.dataset.jet = id;
-    const pic = document.createElement('div'); pic.className = 'pic';
-    const img = new Image(); img.src = J.圖; img.alt = J.名稱; img.draggable = false;
-    img.onerror = () => { img.remove(); const a = document.createElement('span'); a.className = 'alt'; a.textContent = J.名稱.split(' ')[0]; pic.append(a); };
-    pic.append(img);
-    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = J.名稱;
-    const dl = document.createElement('dl');
-    for (const [k, v] of J.資料) { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; dl.append(dt, dd); }
-    const tr = document.createElement('div'); tr.className = 'tr'; tr.textContent = J.特性;
-    b.append(pic, nm, dl, tr);
-    b.addEventListener('click', () => selectJet(id));
-    box.append(b);
-  }
-  selectJet(G.player.jet);
-}
-/* 起始關卡與塗裝：點按鈕輪流切換；過關才開下一關，塗裝靠星數解鎖 */
-const readStars = v => { const a = String(v ?? '').split(','); return 關卡.map((_, i) => { const n = Number(a[i]); return Number.isInteger(n) ? clamp(n, 0, 3) : 0; }); };
-const stars = readStars(store.get('stars', ''));
-/* 寫入前重讀：和其他分頁已存的星等逐關取最高，不會把較高的蓋掉 */
-function saveStars(i, n) {
-  const saved = readStars(store.get('stars', ''));
-  for (let k = 0; k < stars.length; k++) stars[k] = Math.max(stars[k], saved[k], k === i ? n : 0);
-  store.set('stars', stars.join(','));
-}
-window.addEventListener('storage', e => { if (e.key !== SK + 'stars') return; const o = readStars(e.newValue); for (let k = 0; k < stars.length; k++) stars[k] = Math.max(stars[k], o[k]); if (G.mode === 'title') refreshOpts(); if (e.newValue !== null) heal(healStars); });
-function healStars() { const o = readStars(store.get('stars', '')); if (stars.some((v, k) => v > o[k])) saveStars(-1, 0); }
-const totalStars = () => stars.reduce((a, b) => a + (b || 0), 0);
-let startAt = 0, paintAt = clamp(store.get('paint', 0) | 0, 0, 塗裝.length - 1);
-function refreshOpts() {
-  const open = i => i === 0 || (stars[i - 1] || 0) > 0;
-  if (!open(startAt)) startAt = 0;
-  if (塗裝[paintAt].星 > totalStars()) paintAt = 0;
-  const s = stars[startAt] || 0;
-  $('btnStage').textContent = '第 ' + (startAt + 1) + ' 關 ' + '★'.repeat(s) + '☆'.repeat(3 - s);
-  const nx = 塗裝.find(q => q.星 > totalStars());
-  $('btnPaint').textContent = '塗裝：' + 塗裝[paintAt].名稱;
-  $('tStars').textContent = '★ ' + totalStars() + '／' + 關卡.length * 3 + (nx ? '・再 ' + (nx.星 - totalStars()) + ' 顆解鎖「' + nx.名稱 + '」' : '・塗裝全解鎖');
-  G.player.paint = 塗裝[paintAt].色;
-}
-$('btnStage').addEventListener('click', () => { do startAt = (startAt + 1) % 關卡.length; while (startAt && !(stars[startAt - 1] > 0)); refreshOpts(); });
-$('btnPaint').addEventListener('click', () => { do paintAt = (paintAt + 1) % 塗裝.length; while (塗裝[paintAt].星 > totalStars()); store.set('paint', paintAt); refreshOpts(); });
-function selectJet(id) {
-  if (!okJet(id)) id = 'f16';
-  G.player.jet = id; G.player.bombs = 機型[id].炸彈; store.set('jet', id);
-  document.querySelectorAll('.jet').forEach(b => b.classList.toggle('sel', b.dataset.jet === id));
-}
 /* 圖示載入失敗：藏圖，只留文字 */
 document.querySelectorAll('img.ico').forEach(img => { const f = () => img.classList.add('missing'); img.addEventListener('error', f); if (img.complete && !img.naturalWidth) f(); });
 
 /* ───────── 2D 備用畫面 ───────── */
 const c2 = $('c2d'), hc = $('hudc');
 let x2 = null, hx = hc.getContext('2d'), dpr = 1, vw = 0, vh = 0;
-const fx = []; let flash = 0, shock = null;
+const fx = []; let flash = 0, shock = null, fog2 = 0;
 const icons = {};
 for (const [k, f] of [['power', '強化'], ['repair', '維修'], ['bomb', '炸彈'], ['wing', '僚機'], ['shield', '護盾']]) { const im = new Image(); im.src = '圖/' + f + '.webp'; icons[k] = im; }
 function fx2d(e) {
@@ -1062,10 +1326,14 @@ function draw2D(dt) {
     else { c.strokeStyle = '#5dff9a'; c.beginPath(); c.arc(it.x, it.y, 14, 0, 7); c.stroke(); }
   }
   for (const e of G.enemies) if (!e.sea && e.age >= 0) drawEnemy(c, e);
+  /* 濃霧戰況：上方（遠處）蓋半透明霧，1 秒左右漸變；畫在子彈之前，敵彈仍清楚 */
+  fog2 += ((G.mods.fog || 0) - fog2) * Math.min(1, dt * 2.5);
+  if (fog2 > 0.01) { const g = c.createLinearGradient(0, -40, 0, FH * 0.7); g.addColorStop(0, 'rgba(206,216,226,' + (0.8 * fog2).toFixed(3) + ')'); g.addColorStop(1, 'rgba(206,216,226,0)'); c.fillStyle = g; c.fillRect(-480, -40, 960, FH * 0.7 + 40); }
   /* 玩家子彈：青色 */
   for (const b of G.pBullets) {
     if (b.type === 'missile') { c.fillStyle = '#e8f4ff'; c.save(); c.translate(b.x, b.y); c.rotate(Math.atan2(b.vy, b.vx)); c.fillRect(-9, -2, 18, 4); c.fillStyle = '#ffb347'; c.fillRect(-14, -1.5, 5, 3); c.restore(); }
-    else { c.fillStyle = '#5ff4ff'; c.fillRect(b.x - 1.5, b.y - 10, 3, 20); }
+    else if (b.type === 'arc') { c.strokeStyle = '#bfe8ff'; c.lineWidth = 3; c.beginPath(); c.moveTo(b.x, b.y); c.lineTo(b.x2, b.y2); c.stroke(); }
+    else { const w = b.type === 'pierce' ? 5 : 3; c.fillStyle = b.type === 'pierce' ? '#ffc070' : '#5ff4ff'; c.save(); c.translate(b.x, b.y); c.rotate(Math.atan2(b.vx, -b.vy)); c.fillRect(-w / 2, -10, w, 20); c.restore(); }
   }
   /* 玩家 */
   const p = G.player;
@@ -1191,7 +1459,7 @@ window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 200));
 
 /* ───────── 主迴圈 ───────── */
-let last = performance.now(), acc = 0;
+let last = performance.now(), acc = 0, lastMode = null;
 function frame(now) {
   requestAnimationFrame(frame);
   let dt = Math.min(0.1, (now - last) / 1000); last = now;
@@ -1200,7 +1468,8 @@ function frame(now) {
   let n = 0; const cap = 8 * sp;
   while (acc >= DT && n < cap) { step(DT); acc -= DT; n++; }
   if (n >= cap) acc = 0;
-  const rdt = G.mode === 'pause' ? 0 : dt;
+  const lm = S.locked ? 'locked' : G.mode === 'play' && S.result ? 'result' : G.mode; if (lm !== lastMode) { lastMode = lm; emit('模式', { mode: lm }); }
+  const rdt = G.mode === 'pause' || G.mode === 'pick' ? 0 : dt;
   if (R3D) { try { R3D.render(G, rdt); } catch (err) { console.error('畫面3D render 失敗，改用 2D', err); fallback2D(); } }
   else if (x2) draw2D(rdt);
   hudUpdate(dt);
@@ -1222,7 +1491,7 @@ function setProgress(p) {
 const within = (p, ms, msg) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error(msg), { hang: true })), ms); })]).finally(() => clearTimeout(t)); };
 /* 網路不穩時重試 3 次（每次最多等 15 秒）；明確失敗才自動重新整理一次，都不行才改 2D */
 async function load3D() {
-  const src = './畫面3D.js?v=20270101173817', KEY = 'sky_reload';
+  const src = './畫面3D.js?v=20270101200243', KEY = 'sky_reload';
   for (let i = 0; ; i++) {
     try {
       const m = await within(import(src + (i ? (src.includes('?') ? '&' : '?') + 'r=' + i : '')), 15000, '3D 模組沒有回應');
@@ -1244,8 +1513,18 @@ function init3D(m) {
   const stall = new Promise((_, rej) => { tm = setInterval(() => { if (performance.now() - last > 30000) rej(new Error('3D 載入停滯')); }, 1000); });
   return Promise.race([m.init($('gl'), p => { if (on) { last = performance.now(); setProgress(p); } }), stall]).finally(() => { on = false; clearInterval(tm); });
 }
+/* 對外介面（機庫.js 使用，規格見 任務/第三批_介面.md） */
+export const 遊戲 = {
+  開始: o => begin(o),
+  選強化: i => pickCard(i),
+  待選: () => (G.mode === 'pick' && S.picking ? S.picking.payload : null), /* 晚載入的介面用來補畫選卡 */
+  狀態: () => ({ mode: G.mode === 'play' && S.result ? 'result' : G.mode, 模式: S.mode, 難度: G.diff, 關: G.stage, 波: S.ew, 分數: S.score, 強化: Object.entries(S.cards).map(([id, 層]) => ({ id, 層 })) }),
+  回標題: () => toTitle(),
+  on(n, f) { if (typeof f === 'function') (監聽[n] = 監聽[n] || []).push(f); },
+  靜音(v) { if (v !== undefined && !!v !== 音效.muted) 音效.toggle(); syncMute(); return 音效.muted; } /* 不帶參數：回傳是否靜音；true＝靜音 */
+};
 async function boot() {
-  buildJets(); syncMute(); resize(); setProgress(0);
+  applyTitle(); syncMute(); resize(); setProgress(0);
   requestAnimationFrame(frame);
   let ok = false;
   if (!FORCE2D) {

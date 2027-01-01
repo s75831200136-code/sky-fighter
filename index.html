@@ -199,6 +199,185 @@ b { font-size: 22px; font-weight: 600; }
   .tbl td { border-bottom: 0; padding: 3px 2px; font-size: 15px; }
   .panel .btn { min-height: 44px; }
 }
+
+/* ───────── 第三批：標題主選單、子頁、強化三選一、提示 ───────── */
+:root { --c1: #5dff9a; --c2: #6eebff; --c3: #ffd35a; }
+.merit { font-size: inherit; color: var(--c3); font-variant-numeric: tabular-nums; }
+.hb.corner { position: absolute; top: calc(var(--sat) + 8px); right: calc(var(--sar) + 8px); width: auto; padding: 0 10px; font-size: 12px; letter-spacing: .06em; z-index: 3; }
+.sel-line { margin: 0; text-align: center; font-size: 14px; letter-spacing: .08em; background: rgba(18,20,22,.6); padding: 5px 12px; border-left: var(--line); border-right: var(--line); max-width: 100%; }
+.sel-line .lbl { margin: 0 4px; }
+#mainMenu { max-width: 560px; }
+.btn.big { width: 100%; max-width: 560px; min-height: 60px; font-size: 24px; letter-spacing: .5em; }
+.acts.three { max-width: 560px; }
+.acts.three .btn { flex: 1; font-size: 16px; letter-spacing: .08em; position: relative; padding: 0 4px; }
+.dot { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--c3); box-shadow: 0 0 6px var(--c3); }
+#scrTitle.paged #mainMenu, #scrTitle.paged .corner { display: none; }
+@media (orientation: landscape) { #scrTitle.paged .titlebar { visibility: hidden; } }
+
+/* 子頁外框：直向在下方（上方留給 3D 座機），橫向在右側 */
+.page {
+  position: absolute; z-index: 2; left: calc(var(--sal) + 8px); right: calc(var(--sar) + 8px); bottom: calc(var(--sab) + 8px); top: 36%;
+  min-width: 0; padding: 10px 12px; gap: 8px; display: flex; flex-direction: column; text-align: left;
+}
+.page.hidden { display: none; }
+@media (orientation: landscape) { .page { top: calc(var(--sat) + 8px); left: auto; width: min(620px, 60vw); } }
+@media (min-width: 760px) and (orientation: portrait) { .page { top: 40%; left: 50%; right: auto; transform: translateX(-50%); width: min(680px, calc(100vw - 16px)); } }
+.phead { display: flex; align-items: center; gap: 10px; }
+.phead h2 { flex: 1; margin: 0; font-size: 22px; }
+.phead .lbl { white-space: nowrap; }
+.btn.back { min-height: 44px; min-width: 76px; font-size: 15px; letter-spacing: .1em; padding: 0 10px; }
+.tabs { display: flex; gap: 6px; }
+.tabs .btn { flex: 1; min-height: 44px; font-size: 15px; letter-spacing: .1em; }
+.tabs .btn.on, .seg .btn.on { background: rgba(36, 80, 52, .85); border: 2px solid var(--g); color: #eafff0; }
+.pbody { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
+.pbody > * { flex-shrink: 0; } /* 欄位不被壓扁，超出就捲動 */
+/* 捲軸樣式移到檔尾（修正1：細、綠色半透明，觸控裝置用原生） */
+.pbody h3 { margin: 4px 0 0; font-size: 14px; letter-spacing: .14em; color: var(--g2); font-weight: 600; border-bottom: 1px solid rgba(93,255,154,.25); padding-bottom: 3px; }
+.note { font-size: 12.5px; color: var(--g2); line-height: 1.5; margin: 0; }
+.lock { color: #9aa5a0; }
+.btn:disabled { opacity: .4; }
+
+/* 橫向捲動的選項列（座機、塗裝） */
+.hscroll { display: flex; gap: 8px; overflow-x: auto; touch-action: pan-x; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding-bottom: 4px; }
+.chip { flex: 0 0 auto; min-height: 48px; min-width: 96px; padding: 5px 10px; background: rgba(18,20,22,.6); color: var(--g); border: var(--line); border-radius: 2px; text-align: left; display: flex; flex-direction: column; justify-content: center; gap: 2px; font-size: 14px; }
+.chip small { font-size: 11px; color: var(--g2); }
+.chip.on { background: rgba(36, 80, 52, .85); border: 2px solid var(--g); }
+.chip.locked { color: #8d9894; border-style: dashed; }
+.chip .sw { display: inline-block; width: 14px; height: 14px; border: 1px solid rgba(255,255,255,.5); vertical-align: -2px; margin-right: 6px; }
+.jetinfo { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 13px; margin: 0; }
+.jetinfo dt { color: var(--g2); }
+.jetinfo dd { margin: 0; }
+.trait { font-size: 13.5px; color: #e8ffe9; border-left: 2px solid var(--g); padding-left: 8px; margin: 0; }
+
+/* 升級列 */
+.up { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; padding: 6px 0; border-bottom: 1px solid rgba(93,255,154,.18); }
+.up .nm { font-size: 15px; letter-spacing: .06em; }
+.up .pips { display: inline-flex; gap: 3px; margin-left: 8px; vertical-align: 1px; }
+.up .pips i { width: 12px; height: 7px; border: 1px solid var(--g2); display: block; }
+.up .pips i.on { background: var(--g); border-color: var(--g); }
+.up .ds { grid-column: 1; font-size: 12px; color: var(--g2); }
+.up .btn { grid-row: 1 / span 2; grid-column: 2; min-height: 44px; min-width: 104px; font-size: 14px; letter-spacing: .04em; padding: 0 8px; }
+.up .btn.max { color: var(--c3); border-color: var(--c3); }
+
+/* 模式與難度 */
+.seg { display: flex; gap: 6px; }
+.seg .btn { flex: 1; min-height: 48px; font-size: 16px; letter-spacing: .1em; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 2px 4px; }
+.seg .btn small { font-size: 10.5px; letter-spacing: 0; color: var(--g2); }
+.stages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.stages .btn { min-height: 54px; font-size: 15px; letter-spacing: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 2px; }
+.stages .btn small { font-size: 11px; color: var(--c3); letter-spacing: .05em; }
+.stages .btn.on { background: rgba(36, 80, 52, .85); border: 2px solid var(--g); }
+
+/* 任務、成就、戰績 */
+.task { border: var(--line); border-color: rgba(93,255,154,.35); padding: 8px 10px; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; background: rgba(18,20,22,.45); }
+.task .tx { font-size: 14.5px; }
+.task .rw { color: var(--c3); font-size: 13px; white-space: nowrap; }
+.task .bar { grid-column: 1 / -1; height: 5px; border: 1px solid var(--g2); }
+.task .bar i { display: block; height: 100%; background: var(--g); }
+.task.done { border-color: var(--c3); }
+.task.done .tx::after { content: '　✓ 完成'; color: var(--c3); font-size: 12px; }
+.ach { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; padding: 6px 0; border-bottom: 1px solid rgba(93,255,154,.18); }
+.ach .nm { font-size: 14px; }
+.ach .ds { font-size: 12px; color: var(--g2); }
+.ach .rw { grid-row: 1 / span 2; grid-column: 2; align-self: center; font-size: 12.5px; color: var(--c3); white-space: nowrap; }
+.ach:not(.done) .nm { color: #9fb0a8; }
+.ach.done .nm::before { content: '★ '; color: var(--c3); }
+
+/* 強化三選一 */
+#scrPick { background: rgba(8, 10, 12, .62); z-index: 5; }
+.pickwrap { width: 100%; max-width: 980px; display: flex; flex-direction: column; align-items: center; gap: 8px; max-height: 100%; }
+.pickwrap h2 { font-size: 26px; }
+.cards { display: flex; gap: 12px; width: 100%; justify-content: center; }
+.card {
+  flex: 1 1 0; max-width: 300px; min-height: 200px; background: rgba(24, 28, 30, .94); color: var(--g); border: 2px solid var(--c1); border-radius: 3px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; text-align: left; position: relative; cursor: pointer;
+  animation: cardIn .28s ease-out backwards;
+}
+.card:nth-child(2) { animation-delay: .07s; } .card:nth-child(3) { animation-delay: .14s; }
+@keyframes cardIn { from { opacity: 0; transform: translateY(18px); } }
+.card.r2 { border-color: var(--c2); color: var(--c2); box-shadow: 0 0 12px rgba(110, 235, 255, .25); }
+.card.r3 { border-color: var(--c3); color: var(--c3); box-shadow: 0 0 16px rgba(255, 211, 90, .35); }
+.card .top { display: flex; justify-content: space-between; font-size: 11.5px; letter-spacing: .12em; opacity: .85; }
+.card .nm { font-size: 20px; letter-spacing: .08em; color: #f2fff5; }
+.card.r2 .nm { color: #e6fbff; } .card.r3 .nm { color: #fff4d2; }
+.card img { height: 56px; object-fit: contain; align-self: center; filter: drop-shadow(0 0 3px rgba(0,0,0,.8)); }
+.card .ds { font-size: 14px; color: #e0eee4; line-height: 1.45; flex: 1; }
+.card .lv { font-size: 12px; color: var(--g2); }
+.card .combo { font-size: 12px; color: var(--c3); border-top: 1px dashed rgba(255, 211, 90, .5); padding-top: 4px; }
+.card:active, .card.picked { transform: scale(.97); background: rgba(40, 60, 48, .95); }
+.card:disabled { opacity: 1; }
+.build { text-align: center; max-width: 100%; }
+@media (max-width: 600px), (max-height: 500px) and (orientation: landscape) {
+  .card { min-height: 0; padding: 8px 10px; gap: 4px; }
+  .card img { height: 36px; }
+  .card .nm { font-size: 17px; }
+  .card .ds { font-size: 13px; }
+}
+@media (max-width: 600px) and (orientation: portrait) { .cards { flex-direction: column; } .card { max-width: none; flex: 0 0 auto; } .card img { position: absolute; right: 10px; top: 24px; height: 40px; } }
+
+/* 結算戰功 */
+.merit-box:has(.merit-tot:empty):has(.merit-det:empty) { display: none; }
+.merit-tot { color: var(--c3); font-size: 16px; }
+.merit-box { font-size: 13px; color: var(--g2); border: 1px solid rgba(255, 211, 90, .45); padding: 5px 8px; text-align: left; }
+.merit-box b { color: var(--c3); font-size: 17px; }
+.merit-box span { display: inline-block; margin-right: 10px; }
+
+/* 提示 */
+#toasts { position: absolute; left: 50%; top: calc(var(--sat) + 60px); transform: translateX(-50%); z-index: 8; display: flex; flex-direction: column; gap: 6px; pointer-events: none; width: min(420px, 92vw); }
+.toast { background: rgba(20, 24, 22, .94); border: 1px solid var(--c3); color: var(--c3); padding: 7px 12px; font-size: 14px; letter-spacing: .06em; box-shadow: 0 0 10px rgba(0,0,0,.6); animation: toastIn .3s ease-out; transition: opacity .5s; }
+.toast small { display: block; color: #e8ffe9; font-size: 12px; margin-top: 2px; letter-spacing: .02em; }
+.toast.out { opacity: 0; }
+@keyframes toastIn { from { opacity: 0; transform: translateY(-10px); } }
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .btn.big { min-height: 48px; font-size: 20px; }
+  #scrTitle .hint { display: none; }
+  .page { padding: 6px 10px; gap: 5px; }
+  .phead h2 { font-size: 18px; }
+  .pickwrap { gap: 4px; }
+  .pickwrap h2 { font-size: 19px; }
+}
+@media (max-width: 600px) {
+  .btn.big { min-height: 54px; }
+  .acts.three .btn { font-size: 14px; letter-spacing: 0; }
+  .titlebar h1 { font-size: 34px; }
+}
+
+/* ── 第三批修正1（乙房） ── */
+/* 決定5：機庫與子頁捲軸改細、綠色半透明；只在滑鼠裝置套用，iPad／手機維持原生樣式 */
+@media (hover: hover) and (pointer: fine) {
+  .pbody, .hscroll { scrollbar-width: thin; scrollbar-color: rgba(93, 255, 154, .4) transparent; }
+  .pbody::-webkit-scrollbar { width: 5px; }
+  .hscroll::-webkit-scrollbar { height: 5px; }
+  .pbody::-webkit-scrollbar-track, .hscroll::-webkit-scrollbar-track { background: transparent; }
+  .pbody::-webkit-scrollbar-thumb, .hscroll::-webkit-scrollbar-thumb { background: rgba(93, 255, 154, .35); border-radius: 3px; }
+  .pbody::-webkit-scrollbar-thumb:hover, .hscroll::-webkit-scrollbar-thumb:hover { background: rgba(93, 255, 154, .6); }
+}
+/* M2：進度尚未儲存（持續顯示，不擋操作） */
+.unsaved { position: absolute; left: 50%; bottom: calc(var(--sab) + 8px); transform: translateX(-50%); z-index: 9; pointer-events: none;
+  background: rgba(40, 12, 10, .92); border: 1px solid var(--r); color: #ffd7cf; padding: 6px 12px; font-size: 14px; letter-spacing: .06em; text-align: center; width: max-content; max-width: 92vw; }
+.unsaved small { display: block; font-size: 11px; color: #f3b8ad; letter-spacing: .02em; margin-top: 2px; }
+/* 決定1：已在另一個分頁開啟 */
+#takeover { z-index: 70; background: rgba(6, 8, 10, .9); }
+#takeover .panel { max-width: min(460px, 92vw); text-align: center; gap: 10px; }
+#takeover h2 { color: var(--c3, #ffd76a); }
+#takeover p { margin: 0; line-height: 1.6; }
+/* L8：窄螢幕 HUD 最高分換到分數下一行，不與波數／關卡重疊 */
+@media (max-width: 430px) {
+  #hud .row:first-child .blk:first-child { flex: 1 1 0; flex-wrap: wrap; row-gap: 0; column-gap: 5px; align-content: center; min-width: 0; }
+  #hud .row:first-child .blk.mid { flex: 0 0 auto; }
+  #hud #hBest { font-size: 11px; }
+}
+/* H1：必要模組載入失敗（主程式已進標題時）的遮罩 */
+.bootfail { position: absolute; inset: 0; z-index: 80; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(6, 8, 10, .92); text-align: center; padding: 20px; }
+.bootfail[hidden] { display: none; }
+.bootfail p { color: var(--g); letter-spacing: .06em; margin: 0; }
+/* 矮的橫式螢幕：未儲存提示移到左上角、只留一行，不蓋住選單按鈕 */
+@media (max-height: 500px) and (orientation: landscape) {
+  .unsaved { left: calc(var(--sal) + 8px); top: calc(var(--sat) + 8px); bottom: auto; transform: none; font-size: 13px; padding: 5px 10px; }
+  .unsaved small { display: none; }
+}
+.unsaved.top { top: calc(var(--sat) + 8px); bottom: auto; }
 </style>
 <script type="importmap">
 { "imports": { "three": "./three/three.module.js", "three/addons/": "./three/jsm/" } }
@@ -249,24 +428,53 @@ b { font-size: 22px; font-weight: 600; }
     </div>
   </section>
 
-  <!-- 標題＋選機 -->
+  <!-- 標題：主畫面只有「出擊、模式與難度、機庫、任務」；子頁與選卡由 機庫.js 畫 -->
   <section id="scrTitle" class="scr hidden">
     <div class="titlebar">
       <h1>天際戰機</h1>
-      <p class="lbl">空戰任務・5 關・選擇座機</p>
-      <p class="lbl sm">最高分 <span id="tBest">0</span>　<span id="tStars"></span></p>
+      <p class="lbl sm">最高分 <span id="tBest">0</span>　<span id="tStars"></span>　戰功 <b id="tMerit" class="merit">0</b></p>
     </div>
-    <div class="titlebot">
-      <div id="jets" class="jets"></div>
-      <div class="acts opts">
-        <button id="btnStage" class="btn">第 1 關</button>
-        <button id="btnPaint" class="btn">塗裝：標準</button>
+    <button id="btnMute2" class="hb corner" aria-label="音效">音效：開</button>
+    <div id="mainMenu" class="titlebot">
+      <p id="tSel" class="sel-line"></p>
+      <button id="btnStart" class="btn main big">出擊</button>
+      <div class="acts three">
+        <button id="btnMode" class="btn">模式與難度</button>
+        <button id="btnHangar" class="btn">機庫<i id="dotHangar" class="dot hidden"></i></button>
+        <button id="btnTask" class="btn">任務<i id="dotTask" class="dot hidden"></i></button>
       </div>
-      <div class="acts">
-        <button id="btnStart" class="btn main">出擊</button>
-        <button id="btnMute2" class="btn">音效：開</button>
-      </div>
-      <p class="lbl sm hint">手指拖曳移動（相對位移）・自動開火・右下炸彈清彈｜鍵盤：方向鍵／WASD、空白鍵、P 暫停</p>
+      <p class="lbl sm hint">拖曳移動・自動開火・右下炸彈清彈｜鍵盤：方向鍵、空白鍵、P 暫停</p>
+    </div>
+    <!-- 子頁：同一個外框，內容由 機庫.js 換 -->
+    <div id="page" class="page panel hidden" role="dialog">
+      <div class="phead"><h2 id="pageTitle">機庫</h2><span class="lbl">戰功 <b id="pageMerit" class="merit">0</b></span><button id="pageBack" class="btn back">返回</button></div>
+      <div id="pageTabs" class="tabs hidden"></div>
+      <div id="pageBody" class="pbody"></div>
+    </div>
+  </section>
+
+  <!-- 強化三選一（遊戲暫停中，由 機庫.js 顯示） -->
+  <section id="scrPick" class="scr hidden">
+    <div class="pickwrap">
+      <h2>選擇強化</h2>
+      <p id="pickSrc" class="lbl"></p>
+      <div id="pickCards" class="cards"></div>
+      <p id="pickBuild" class="lbl sm build"></p>
+    </div>
+  </section>
+
+  <!-- 舊版元素：遊戲.js 改完前先留著（隱藏），避免找不到元素 -->
+
+  <!-- 解鎖、任務、成就提示 -->
+  <div id="toasts"></div>
+  <div id="unsaved" class="unsaved hidden" role="status">⚠ 進度尚未儲存<small>瀏覽器空間不足或無法寫入；恢復後會自動補存</small></div>
+  <div id="bootFail" class="bootfail" role="alert" hidden><p id="bootFailTxt"></p><button class="btn main" type="button" onclick="skyRetry()">重新載入</button></div>
+  <section id="takeover" class="scr hidden" role="alertdialog" aria-labelledby="toT">
+    <div class="panel">
+      <h2 id="toT">已在另一個分頁開啟</h2>
+      <p>這個分頁未結算的戰果已放棄，之後也不會再儲存任何進度。</p>
+      <p class="lbl">已結算的戰功、星等與升級都在，改在這裡玩就能接著玩。</p>
+      <button id="btnTakeover" class="btn main" type="button">改在這裡玩</button>
     </div>
   </section>
 
@@ -274,6 +482,7 @@ b { font-size: 22px; font-weight: 600; }
   <section id="scrPause" class="scr hidden">
     <div class="panel narrow">
       <h2>暫停</h2>
+      <p id="pBuild" class="lbl sm build"></p>
       <button id="btnResume" class="btn main">繼續</button>
       <button id="btnRetryP" class="btn">本關重來</button>
       <button id="btnMute3" class="btn">音效：開</button>
@@ -286,7 +495,8 @@ b { font-size: 22px; font-weight: 600; }
     <div class="panel narrow">
       <h2 class="warn">被擊落</h2>
       <p class="lbl">EJECT・EJECT・EJECT</p>
-      <p>分數 <b id="oScore">0</b></p>
+      <p>分數 <b id="oScore">0</b> <span id="oWave" class="lbl"></span></p>
+      <div class="merit-box"><div id="oMerit" class="merit-tot"></div><div id="oMeritD" class="merit-det"></div></div>
       <button id="btnRetry" class="btn main">本關重來</button>
       <button id="btnTitleO" class="btn">回標題</button>
     </div>
@@ -306,6 +516,7 @@ b { font-size: 22px; font-weight: 600; }
         <tr><td>總分</td><td id="rTotal">0</td></tr>
       </table>
       <p id="rNew" class="lbl star"></p>
+      <div class="merit-box"><div id="rMerit" class="merit-tot"></div><div id="rMeritD" class="merit-det"></div></div>
       <button id="btnNext" class="btn main">下一關</button>
       <p id="rAuto" class="lbl sm">5 秒後自動出擊</p>
     </div>
@@ -318,6 +529,7 @@ b { font-size: 22px; font-weight: 600; }
       <p class="lbl">RTB・返航</p>
       <p>總分 <b id="cScore">0</b></p>
       <p id="cBest" class="lbl"></p>
+      <div class="merit-box"><div id="cMerit" class="merit-tot"></div><div id="cMeritD" class="merit-det"></div></div>
       <button id="btnTitleC" class="btn main">回標題</button>
     </div>
   </section>
@@ -326,18 +538,31 @@ b { font-size: 22px; font-weight: 600; }
 /* 主程式載入失敗的處理：自動重新整理最多 3 次，之後顯示按鈕。獨立於主程式，主程式沒載到也能用 */
 (function () {
   function get() { try { return +sessionStorage.getItem('sky_boot') || 0; } catch (e) { return 99; } }
-  function show(t) { document.getElementById('loadTxt').textContent = t; document.getElementById('loadRetry').hidden = false; }
+  /* 載入畫面還在就寫在載入畫面；主程式已經把它收起（進了標題）就改用獨立的 #bootFail 遮罩，遊戲切畫面不會蓋掉 */
+  var msg = '', watch = 0;
+  function paint() { var L = document.getElementById('scrLoading'), F = document.getElementById('bootFail'); if (!msg) { F.hidden = true; return; }
+    document.getElementById('loadTxt').textContent = msg; document.getElementById('loadRetry').hidden = false;
+    var up = L.classList.contains('hidden') || getComputedStyle(L).display === 'none'; F.hidden = !up; document.getElementById('bootFailTxt').textContent = msg; }
+  function show(t) { msg = t; paint(); if (!watch) watch = setInterval(paint, 400); }
   var slow = setTimeout(function () { show('網路較慢，仍在載入。也可以重新載入'); }, 20000);
-  window.skyOK = function () { clearTimeout(slow); document.getElementById('loadRetry').hidden = true; try { sessionStorage.removeItem('sky_boot'); } catch (e) {} };
+  /* 兩個必要模組（遊戲、機庫）都載入成功才清除失敗計數；同一頁只排一次重試，連續失敗 3 次後停下，改顯示按鈕 */
+  var need = { 遊戲: 0, 機庫: 0 }, failed = false;
+  window.skyOK = function (name) {
+    need[name || '遊戲'] = 1; if (!need.遊戲 || !need.機庫 || failed) return;
+    clearTimeout(slow); document.getElementById('loadRetry').hidden = true;
+    msg = ''; clearInterval(watch); watch = 0; paint(); /* 慢速提示後才載完：收回 */
+    try { sessionStorage.removeItem('sky_boot'); } catch (e) {}
+  };
   window.skyFail = function () {
-    clearTimeout(slow);
+    if (failed) return; failed = true; clearTimeout(slow);
     var n = get();
-    if (n < 3) { try { sessionStorage.setItem('sky_boot', n + 1); setTimeout(function () { location.reload(); }, 800 * (n + 1)); return; } catch (e) {} }
+    if (n < 3) { try { sessionStorage.setItem('sky_boot', n + 1); show('載入失敗，' + (n + 1) + ' 秒後自動重試（第 ' + (n + 1) + '／3 次）'); setTimeout(function () { location.reload(); }, 1000 * (n + 1)); return; } catch (e) {} }
     show('載入失敗，請檢查網路後再試一次');
   };
   window.skyRetry = function () { try { sessionStorage.removeItem('sky_boot'); sessionStorage.removeItem('sky_reload'); } catch (e) {} location.reload(); };
 })();
 </script>
-<script type="module" src="遊戲.js?v=20270101173817" onload="skyOK()" onerror="skyFail()"></script>
+<script type="module" src="遊戲.js?v=20270101200243" onload="skyOK('遊戲')" onerror="skyFail()"></script>
+<script type="module" src="機庫.js?v=20270101200243" onload="skyOK('機庫')" onerror="skyFail()"></script>
 </body>
 </html>

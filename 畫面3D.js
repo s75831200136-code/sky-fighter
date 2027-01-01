@@ -53,7 +53,10 @@ const MODEL = {
   螺旋槳: { nose: '+X', fit: 'y', size: 0.82, kind: 'fx' } /* 交接寫 1.2，但內外引擎只相距 0.88，1.2 會讓槳盤互相重疊；依實機比例（槳徑 5.6 m／翼展 50 m）取 0.82 */
 };
 const WHITE = [1, 1, 1];
-const JET_FILE = { f16: 'F16', f22: 'F22', f35: 'F35' };
+const JET_FILE = { f16: 'F16', f22: 'F22', f35: 'F35', su35: 'PSu35', su57: 'PSu57', spaceplane: 'P空天' };
+/* 新座機：沿用敵機／首領模型，複製一份縮成玩家尺寸（機身長約 3.2～3.6），另建批次，塗裝與夕陽翼緣只作用在玩家 */
+const PLAYER_ALT = [['PSu35', 'Su35', 1], ['PSu57', 'Su57', 3.3 / 3.5], ['P空天', '空天戰機', 3.6 / 10]];
+const PLAYER_BATCH = ['F16', 'F22', 'F35', 'PSu35', 'PSu57', 'P空天'];
 const ENEMY_FILE = { drone: '無人機', interceptor: 'Su35', gunship: 'Tu95', warship: '驅逐艦', boss: '首領', felon: 'Su57', boat: '飛彈快艇' };
 const BOSS_FILE = { bomber: '隱形轟炸機', battleship: '巨型戰艦', carrier: '首領', crawler: '陸上戰艦', spaceplane: '空天戰機' };
 const MSL_FILE = { aim9x: '響尾蛇飛彈', aim120: 'missile', jsm: 'JSM飛彈' };
@@ -354,7 +357,7 @@ void main(){
   });
 }
 async function loadCloudAtlas() {
-  try { const url = new URL('圖/雲圖集.webp?v=20270101173817', BASE).href; let tx; for (let i = 0; !tx; i++) { try { tx = await new THREE.TextureLoader().loadAsync(url); } catch (e) { if (i >= 3) throw e; await new Promise(r => setTimeout(r, 500 * (i + 1))); } } tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 2; return tx; }
+  try { const url = new URL('圖/雲圖集.webp?v=20270101200243', BASE).href; let tx; for (let i = 0; !tx; i++) { try { tx = await new THREE.TextureLoader().loadAsync(url); } catch (e) { if (i >= 3) throw e; await new Promise(r => setTimeout(r, 500 * (i + 1))); } } tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 2; return tx; }
   catch (e) { /* 備用：程式畫的柔邊圓（載入失敗例外） */
     console.warn('[畫面3D] 雲圖集載入失敗，改用備用圓形', e?.message || e);
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128; const g = cv.getContext('2d');
@@ -379,7 +382,7 @@ function seamless(img) {
 async function loadLand() { /* 沙地、雪地貼圖：由 Tripo 地形模型正上方算圖而來 */
   const one = async (i, f) => { for (let k = 0; k < 3; k++) { try { const t0 = await new THREE.TextureLoader().loadAsync(new URL(f, BASE).href); const t = seamless(t0.image) || t0;
       t.wrapS = t.wrapT = t === t0 ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true; landTex[i] = t; return; } catch (e) { await new Promise(r => setTimeout(r, 400 * (k + 1))); } } console.warn('[畫面3D] 地面貼圖載入失敗：' + f); };
-  await Promise.all([one(1, '圖/沙地.webp?v=20270101173817'), one(2, '圖/雪地.webp?v=20270101173817')]);
+  await Promise.all([one(1, '圖/沙地.webp?v=20270101200243'), one(2, '圖/雪地.webp?v=20270101200243')]);
 }
 /* 依三角形重心 z 把模型拆成前後兩份（螺旋槳前後排葉片） */
 function splitPart(part, zCut) {
@@ -503,7 +506,7 @@ async function loadParts(onProgress) {
   const names = Object.keys(MODEL); let done = 0;
   await Promise.all(names.map(async n => {
     try {
-      let gl, err; for (let k = 0; k < 3 && !gl; k++) { try { gl = await loader.loadAsync(new URL('模型/' + n + '.glb?v=20270101173817', BASE).href); } catch (e) { err = e; await new Promise(r => setTimeout(r, 300 + k * 500)); } }
+      let gl, err; for (let k = 0; k < 3 && !gl; k++) { try { gl = await loader.loadAsync(new URL('模型/' + n + '.glb?v=20270101200243', BASE).href); } catch (e) { err = e; await new Promise(r => setTimeout(r, 300 + k * 500)); } }
       if (!gl) throw err;
       let mesh = null; gl.scene.updateMatrixWorld(true); gl.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
       if (!mesh) throw new Error('沒有網格');
@@ -588,10 +591,13 @@ function buildScene() {
   S.wake = new Sim(B.wake);
   /* 飛機 */
   for (const k of ['F16', 'F22', 'F35', 'Su35', '無人機', 'Tu95', '首領', '隱形轟炸機', '空天戰機', 'Su57', '僚機']) B[k] = new Inst(P[k], litMaterial(P[k].map, { metal: 0.5, rough: 0.48, env: 0.6 }), k === '首領' || k === '隱形轟炸機' || k === '空天戰機' ? 2 : k.startsWith('F') ? 2 : 40, 0);
+  for (const [a, src, k] of PLAYER_ALT) { const g = P[src].geo.clone(); g.scale(k, k, k); g.computeBoundingBox();
+    P[a] = { ...P[src], name: a, geo: g, box: g.boundingBox.clone() }; if (NOZZLE[src]) NOZZLE[a] = NOZZLE[src].map(n => n.map(v => v * k));
+    B[a] = new Inst(P[a], litMaterial(P[a].map, { metal: 0.5, rough: 0.48, env: 0.6 }), 2, 0); }
   { const [pf, pb] = splitPart(P.螺旋槳, -0.1); const pm = fxMaterial('BLUR', P.螺旋槳.map); B.prop = new Inst(pf, pm, 60, 3); B.propB = new Inst(pb, pm, 60, 3); }
   B.items = { wing: new Inst(P.僚機, litMaterial(P.僚機.map, { metal: 0.3, rough: 0.5 }), 8, 0), shield: new Inst(P.護盾, litMaterial(P.護盾.map, { metal: 0.3, rough: 0.5 }), 8, 0), power: new Inst(P.強化, litMaterial(P.強化.map, { metal: 0.3, rough: 0.5 }), 24, 0), repair: new Inst(P.維修, litMaterial(P.維修.map, { metal: 0.3, rough: 0.5 }), 24, 0), bomb: new Inst(P.炸彈, litMaterial(P.炸彈.map, { metal: 0.4, rough: 0.5 }), 24, 0) };
-  B.missile = new Inst(P.飛彈, litMaterial(P.飛彈.map, { metal: 0.4, rough: 0.45 }), 64, 0);
-  for (const k of ['巡弋飛彈', '反艦飛彈', '極音速飛彈', '響尾蛇飛彈', 'JSM飛彈']) B[k] = new Inst(P[k], litMaterial(P[k].map, { metal: 0.35, rough: 0.5 }), k === '響尾蛇飛彈' ? 64 : 32, 12);
+  B.missile = new Inst(P.飛彈, litMaterial(P.飛彈.map, { metal: 0.4, rough: 0.45 }), 96, 0); /* 修正1 L5：玩家飛彈容量加大（實測尖峰 66 枚） */
+  for (const k of ['巡弋飛彈', '反艦飛彈', '極音速飛彈', '響尾蛇飛彈', 'JSM飛彈']) B[k] = new Inst(P[k], litMaterial(P[k].map, { metal: 0.35, rough: 0.5 }), k === '響尾蛇飛彈' ? 96 : k === 'JSM飛彈' ? 64 : 32, 12);
   B.jdam = new Inst(P.炸彈, litMaterial(P.炸彈.map, { metal: 0.4, rough: 0.5 }), 30, 0);
   /* 特效 */
   B.debris = new Inst(P.殘骸, litMaterial(P.殘骸.map, { metal: 0.5, rough: 0.6 }), 40, 0); S.debris = new Sim(B.debris, { lit: true });
@@ -653,6 +659,7 @@ function setupTitleCamera(aspect, t) {
   camera.position.set(Math.sin(a) * r * Math.cos(el), Math.sin(el) * r + 0.4, Math.cos(a) * r * Math.cos(el));
   camera.up.set(0, 1, 0); camera.lookAt(0, aspect < 1 ? -0.9 : -0.6, 0); camera.updateMatrixWorld(true);
   camera.fov = aspect < 1 ? 46 : 36; camera.aspect = aspect; camera.updateProjectionMatrix();
+  { const e = camera.projectionMatrix.elements; e[8] -= st.tvx || 0; e[9] -= st.tvy || 0; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert(); } /* 標題子頁開著時，座機往空出的那一側移（NDC） */
   U.uBendMode.value = 1; U.uBendC.value.set(camera.position.x, camera.position.z); U.uBendR.value = 16; U.uBend.value = 0.012;
   /* 地平線：沿鏡頭水平方向找彎曲雲海最高投影點 */
   const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd); fwd.y = 0; fwd.normalize(); let best = -2;
@@ -735,6 +742,8 @@ export function debugFootprint(name, x, y, o = {}) {
   return { sc: r(sc), along: [r(aMin), r(aMax)], perp: [r(pMin), r(pMax)], dx: [r(xMin), r(xMax)], dy: [r(yMin), r(yMax)],
     prof: prof.map((p, k) => [r(aMin + (k + 0.5) * (aMax - aMin) / n), r(p[0]), r(p[1])]) };
 }
+/* 機庫.js 用：標題子頁開著時把座機移到空出來的地方。x、y 為畫面位移（NDC，-1～1；負 x＝往左、正 y＝往上） */
+export function titleView(x = 0, y = 0) { st.tv = { x: +x || 0, y: +y || 0 }; }
 export function resetStats() { st.maxCalls = 0; st.maxTris = 0; st.maxOver = 0; }
 
 function applyStage(i) {
@@ -751,7 +760,7 @@ function applyStage(i) {
   const u = sky.material.uniforms; u.uZen.value.set(s.zen); u.uMid.value.set(s.mid); u.uHor.value.set(s.hor); u.uSunC.value.set(s.sunCol);
   overlay.material.uniforms.uSunC.value.set(s.sunCol); st.glare = s.glare;
   renderer.toneMappingExposure = s.exp;
-  for (const k of ['F16', 'F22', 'F35']) if (B[k]) { B[k].mesh.material.userData.pRim.value = s.pRim || 0; B[k].mesh.material.userData.paintK.value = s.paintK ?? 0.3; } /* 只有玩家機 */
+  for (const k of PLAYER_BATCH) if (B[k]) { B[k].mesh.material.userData.pRim.value = s.pRim || 0; B[k].mesh.material.userData.paintK.value = s.paintK ?? 0.3; } /* 只有玩家機 */
 }
 
 /* ───────── 事件特效 ───────── */
@@ -799,6 +808,7 @@ function handleEvents(G) {
     switch (e.type) {
       case 'explode': { if (e.sea) { seaProject(WX(e.x), WZ(e.y), -13.4, tmpV2); explosion(tmpV2.x, -13.4, tmpV2.z, e.size, true); } else explosion(WX(e.x), 0, WZ(e.y), e.size, false); break; }
       case 'hit': spark(WX(e.x), 0.2, WZ(e.y)); break;
+      case 'graze': for (let k = 0; k < 3; k++) { const a = Math.random() * 6.28; S.spark.spawn(WX(e.x), 0.2, WZ(e.y), Math.cos(a) * 4, Math.random() * 1.5, Math.sin(a) * 4, 0.25, 0.05, 0.02, 0.5, 0.85, 1, 1, { drag: 3, str: 0.3, fin: 0.01 }); } break; /* 擦彈：青色小火花 */
       case 'bomb': st.bombs.push({ x: WX(e.x), z: WZ(e.y), t: 0 }); break;
       case 'pickup': { const c = e.item === 'repair' ? [0.4, 1, 0.5] : e.item === 'bomb' ? [1, 0.4, 0.3] : e.item === 'shield' || e.item === 'wing' ? [0.35, 0.85, 1] : [1, 0.8, 0.3]; S.ring.spawn(WX(e.x), 0, WZ(e.y), 0, 0, 0, 0.4, 0.2, 2.2, c[0], c[1], c[2], 1, { rx: 0, ry: 0, rz: 0, sy: 0.05 }); break; }
       case 'playerHit': st.red = 1; st.shake = Math.max(st.shake, 0.45); break;
@@ -869,7 +879,7 @@ function drawJet(file, X, Y, Z, yaw, roll, t, thrust, flash, inst, vapor) {
 
 /* 三角面預算：先估遊戲物件，剩下的給遠景；超過就先省遠處雲 */
 const TRI_BUDGET = 272000;
-const GAME_BATCH = ['F16', 'F22', 'F35', 'Su35', '無人機', 'Tu95', '首領', '隱形轟炸機', '巨型戰艦', '陸上戰艦', '空天戰機', '飛彈車', 'Su57', '飛彈快艇', '僚機', '巡弋飛彈', '反艦飛彈', '極音速飛彈', '響尾蛇飛彈', 'JSM飛彈', 'warship', 'prop', 'propB', 'missile', 'jdam', 'flame', 'glow', 'shot', 'orb', 'needle'];
+const GAME_BATCH = ['F16', 'F22', 'F35', 'PSu35', 'PSu57', 'P空天', 'Su35', '無人機', 'Tu95', '首領', '隱形轟炸機', '巨型戰艦', '陸上戰艦', '空天戰機', '飛彈車', 'Su57', '飛彈快艇', '僚機', '巡弋飛彈', '反艦飛彈', '極音速飛彈', '響尾蛇飛彈', 'JSM飛彈', 'warship', 'prop', 'propB', 'missile', 'jdam', 'flame', 'glow', 'shot', 'orb', 'needle'];
 function drawEnvironment(G, t, title, avail) {
   const ws = st.worldScroll; let budget = Math.max(36000, avail * 0.6); /* 海面保底 6 片、最多剩餘的六成；島只用真正剩下的（雲片幾乎不佔三角面） */
   const take = inst => { if (budget < inst.part.tris) return false; budget -= inst.part.tris; return true; };
@@ -1022,7 +1032,7 @@ export function render(G, dt) {
   handleEvents(G);
 
   /* 鏡頭 */
-  if (title) { st.titleA += dt || (st.seaHold ? 0 : 0.016); setupTitleCamera(st.aspect, st.titleA); }
+  if (title) { st.titleA += dt || (st.seaHold ? 0 : 0.016); const k = Math.min(1, (dt || 0.016) * 5), tv = st.tv || { x: 0, y: 0 }; st.tvx = (st.tvx || 0) + (tv.x - (st.tvx || 0)) * k; st.tvy = (st.tvy || 0) + (tv.y - (st.tvy || 0)) * k; setupTitleCamera(st.aspect, st.titleA); }
   else {
     if (dt > 0) { st.shake = Math.max(0, st.shake - dt * 1.2); const sh = st.shake * st.shake * 1.6; st.shakeOff.set((Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh); } /* 暫停時沿用上一格的偏移，不再抽樣 */
     camera.position.copy(st.camBase).add(st.shakeOff); camera.updateMatrixWorld(true);
@@ -1040,6 +1050,10 @@ export function render(G, dt) {
   U.uFlashL.value = fl; U.uFogFl.value.copy(U.uFogCol.value); U.uFogFl.value.r += 0.125 * fl; U.uFogFl.value.g += 0.145 * fl; U.uFogFl.value.b += 0.1875 * fl; /* 閃電霧色：線性空間算一次 */
   U.uFogS.value.copy(U.uFogFl.value).convertLinearToSRGB(); /* 海面淡出用同一色（轉到輸出色彩空間） */
   hemi.intensity = st.hemiI * (1 + fl * 3);
+  { /* 無盡戰況「濃霧」：G.mods.fog 0～1，霧的起點、終點往鏡頭拉近（1 秒內漸變），場地上緣的敵機約一半被霧吞 */
+    const want = title ? 0 : Math.max(0, Math.min(1, +((G.mods && G.mods.fog) || 0) || 0)); st.fogM = (st.fogM || 0) + (want - (st.fogM || 0)) * Math.min(1, dt * 2);
+    const s0 = STAGES[st.stage] || STAGES[0], n = s0.fogN * (1 - 0.55 * st.fogM), f = s0.fogF * (1 - 0.5 * st.fogM);
+    U.uFogNear.value = n; U.uFogFar.value = f; scene.fog.near = n; scene.fog.far = f; }
   st.boom = Math.max(0, (st.boom || 0) - dt * 2.5); flashLight.intensity = st.boom * 60;
   st.red = Math.max(0, st.red - dt * 2.2); st.flash = Math.max(0, st.flash - dt * 1.6);
   const ou = overlay.material.uniforms; ou.uGlare.value = st.glare * sunOn * (title ? 0.7 : 1); ou.uRed.value = st.red * 0.55; ou.uFlash.value = st.flash; ou.uFlashC.value.copy(st.flashCol);
@@ -1146,10 +1160,17 @@ export function render(G, dt) {
     for (let i = 0; i < pb.length; i++) {
       const b = pb[i], X = WX(b.x), Z = WZ(b.y), yaw = Math.atan2(b.vx || 0, b.vy || -1);
       tmpQ.setFromAxisAngle(Y_AXIS, yaw);
-      if (b.type === 'missile') { tmpM.compose(tmpV.set(X, lift(Z), Z), tmpQ, tmpS.set(1, 1, 1)); acM.copy(tmpM); (B[MSL_FILE[b.mk]] || B.missile).add(acM, 1, 1, 1, 0, 0);
+      if (b.type === 'missile') { tmpM.compose(tmpV.set(X, lift(Z), Z), tmpQ, tmpS.set(1, 1, 1)); acM.copy(tmpM); (B[MSL_FILE[b.mk]] || B.missile).add(acM, 1, 1, 1, 0, 0) || B.missile.add(acM, 1, 1, 1, 0, 0) || B.響尾蛇飛彈.add(acM, 1, 1, 1, 0, 0) || B.JSM飛彈.add(acM, 1, 1, 1, 0, 0); /* 滿了改用其他飛彈模型，不漏畫 */
         tmpM2.compose(tmpV.set(0, 0, -0.5), tmpQ2.identity(), tmpS.set(0.16, 0.16, 0.5 + Math.random() * 0.15)); tmpM.multiplyMatrices(acM, tmpM2); B.flame.add(tmpM, 0.9, 0.9, 1, 1);
         if (dt > 0 && (st.frame + i) % 2 === 0) { tmpV2.set(0, 0, -0.75).applyMatrix4(acM); S.smoke.spawn(tmpV2.x, tmpV2.y, tmpV2.z, 0, 0, 0, 0.7, 0.12, 0.45, 0.9, 0.9, 0.92, 0.45); }
-      } else { tmpM.compose(tmpV.set(X, 0.1 + lift(Z), Z), tmpQ, tmpS.set(1.25, 1.25, 1.5)); B.shot.add(tmpM, 0.15, 0.85, 1, 1); }
+      } else if (b.type === 'arc') { /* 連鎖電弧：曳光彈模型拉成一條從 (x,y) 到 (x2,y2) 的亮線，兩端加光點 */
+        const X2 = WX(b.x2 ?? b.x), Z2 = WZ(b.y2 ?? b.y), dx = X2 - X, dz = Z2 - Z, L = Math.hypot(dx, dz); if (L < 0.05) continue;
+        tmpQ.setFromAxisAngle(Y_AXIS, Math.atan2(-dx, -dz)); const j = 0.7 + Math.random() * 0.6; /* 模型尖端朝 -Z：轉向終點 */
+        tmpM.compose(tmpV.set((X + X2) / 2, 0.2 + lift((Z + Z2) / 2), (Z + Z2) / 2), tmpQ, tmpS.set(1.6 * j, 1.6, L / 0.7)); B.shot.add(tmpM, 0.55, 0.75, 1, 1);
+        tmpM.compose(tmpV.set(X2, 0.25 + lift(Z2), Z2), tmpQ2.identity(), tmpS.set(0.5 * j, 0.5, 0.5 * j)); B.glow.add(tmpM, 0.6, 0.8, 1, 0.9);
+      } else if (b.type === 'pierce') { const big = b.dmg > 5; tmpM.compose(tmpV.set(X, 0.1 + lift(Z), Z), tmpQ, big ? tmpS.set(4, 4, 3.4) : tmpS.set(2.3, 2.3, 2.1)); B.shot.add(tmpM, 1, 0.72, 0.35, 1); /* 穿甲彈：較粗、橘白；蓄力主砲（dmg>5）更粗並加光暈 */
+        if (big) { tmpM.compose(tmpV.set(X, 0.2 + lift(Z), Z), tmpQ2.identity(), tmpS.set(1.4, 0.7, 1.4)); B.glow.add(tmpM, 1, 0.6, 0.3, 0.9); } }
+      else { tmpM.compose(tmpV.set(X, 0.1 + lift(Z), Z), tmpQ, tmpS.set(1.25, 1.25, 1.5)); B.shot.add(tmpM, 0.15, 0.85, 1, 1); }
     }
     /* 敵彈：亮粉紅／橘＋白芯＋光暈 */
     const eb = G.eBullets || [];
