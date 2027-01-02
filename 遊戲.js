@@ -1,8 +1,8 @@
 /* 天際戰機：玩法主程式（ES module）
    建立並更新 window.G（規格見 交接.md），載入 畫面3D.js；失敗時改用內建 2D 備用畫面。 */
-import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270102091544';
-import { 音效 } from './音效.js?v=20270102091544';
-import { 成長, 強化卡, 搭配, 卡 as 卡表, 難度表 } from './成長.js?v=20270102091544';
+import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270102123155';
+import { 音效 } from './音效.js?v=20270102123155';
+import { 成長, 強化卡, 搭配, 卡 as 卡表, 難度表 } from './成長.js?v=20270102123155';
 
 const FW = 720, FH = 960, DT = 1 / 60, MAX_EB = 220, MAX_PB = 320;
 const qs = new URLSearchParams(location.search);
@@ -1258,7 +1258,7 @@ const ckSfx = {
 };
 const ckMenuOpen = () => !$('scrCk').classList.contains('hidden');
 function ensureCk() {
-  if (!ckLoad) ckLoad = within(import('./座艙.js?v=20270102091544' + (ckModTries ? '?r=' + ckModTries : '')), 15000, '駕駛艙模組沒有回應').then(m => { if (!CK) { CK = m.座艙; CK.bindControls(document); CK.setAspect(vw / Math.max(1, vh)); } }).catch(err => { ckLoad = null; ckModTries++; throw err; }); /* L03：逾時或失敗不記住，下次換網址重試 */
+  if (!ckLoad) ckLoad = within(import('./座艙.js?v=20270102123155' + (ckModTries ? '?r=' + ckModTries : '')), 15000, '駕駛艙模組沒有回應').then(m => { if (!CK) { CK = m.座艙; CK.bindControls(document); CK.setAspect(vw / Math.max(1, vh)); } }).catch(err => { ckLoad = null; ckModTries++; throw err; }); /* L03：逾時或失敗不記住，下次換網址重試 */
   return ckLoad.then(() => booted).then(ensureView);
 }
 /* 3D 座艙畫面：只有開機後確定沒有 3D（?2d 或 WebGL 失敗）才直接用備用畫面；
@@ -1270,7 +1270,7 @@ function ensureView() {
     try {
       let sh = null; for (let i = 0; i < 600 && !(sh = R3D.shared && R3D.shared()); i++) await new Promise(r => setTimeout(r, 100));
       if (!sh) throw new Error('3D 共用資源逾時');
-      if (!CKV) CKV = await within(import('./座艙畫面.js?v=20270102091544' + (ckTries ? '?r=' + ckTries : '')), 15000, '座艙畫面沒有回應');
+      if (!CKV) CKV = await within(import('./座艙畫面.js?v=20270102123155' + (ckTries ? '?r=' + ckTries : '')), 15000, '座艙畫面沒有回應');
       CKV.init(sh); CKVok = true;
     } catch (err) { ckTries++; CKV = null; CKVok = false; console.warn('座艙畫面暫時無法使用，這次用備用畫面，下次進入再試：', err && err.message); }
     finally { ckViewP = null; }
@@ -1313,7 +1313,7 @@ async function ckStart(task, o = {}) {
   const tok = ++ckNav, mode0 = G.mode; /* L04：和 ckMenu 共用導覽序號；等待期間返回、開別頁、重選都讓這次請求失效 */
   try { await ensureCk(); } catch (err) { console.error(err); return false; }
   if (tok !== ckNav || G.mode !== mode0 || pageOpen() || S.locked || !/^(title|ckend|pause|cockpit)$/.test(G.mode)) return false;
-  let 無地形 = !CKVok; if (CKVok && CKV.預載) { const lb = !$('scrCk').classList.contains('hidden') && $('ckList').querySelectorAll('button')[task]; if (lb) lb.textContent = '載入中…'; try { await within(CKV.預載(task), 30000, '任務模型沒有回應'); } catch (err) { console.warn(err); if (o.無3D重試 !== false && CK.任務表[task].地形) radio('山壁模型載入失敗，這次改飛空曠版本'); 無地形 = true; } finally { if (lb) lb.textContent = '出擊'; } }
+  let 無地形 = !CKVok, 缺首領 = false, 提示 = ''; if (CKVok && CKV.預載) { const lb = !$('scrCk').classList.contains('hidden') && $('ckList').querySelectorAll('button')[task]; if (lb) lb.textContent = '載入中…'; try { await within(CKV.預載(task), 30000, '任務模型沒有回應'); } catch (err) { console.warn(err); if (o.無3D重試 !== false && CK.任務表[task].地形) radio('山壁模型載入失敗，這次改飛空曠版本'); if (CK.任務表[task].巨人) { 缺首領 = true; 提示 = '首領模型載入失敗，這次改用簡易畫面'; } 無地形 = true; } finally { if (lb) lb.textContent = '出擊'; } }
   if (tok !== ckNav || G.mode !== mode0 || pageOpen() || S.locked || !/^(title|ckend|pause|cockpit)$/.test(G.mode)) return false; /* 載入期間玩家可能已離開 */
   if (o.retry && S.ck) ckSettle(); /* 修正3 M9：確定要換局了才結算舊局；等待中取消的話，原局照常打完 */
   音效.resume(); 音效.bgmStop();
@@ -1322,8 +1322,8 @@ async function ckStart(task, o = {}) {
   Object.assign(S.ck, { task, done: false, bot: !!o.bot, god: !!o.god, diff: o.bot ? d : undefined, seed: o.seed, res: null, r: null, notes: null });
   G.player.jet = jet;
   CK.setAspect(vw / Math.max(1, vh)); CK.sens = ckSens;
-  CK.start({ task, diff: d, jet, 機型: 機型[jet], 升級: 成長.機型升級(jet), keys, sfx: ckSfx, invert: ckInv, bot: !!o.bot, god: !!o.god, seed: o.seed, 無地形 });
-  if (CKVok) { try { CKV.enter(CK.state); ckEntered = true; } catch (err) { console.error('座艙畫面 enter 失敗，改用備用畫面', err); ck離3D(); CKVok = false; } }
+  CK.start({ task, diff: d, jet, 機型: 機型[jet], 升級: 成長.機型升級(jet), keys, sfx: ckSfx, invert: ckInv, bot: !!o.bot, god: !!o.god, seed: o.seed, 無地形, 提示 });
+  if (CKVok && !缺首領) { try { CKV.enter(CK.state); ckEntered = true; } catch (err) { console.error('座艙畫面 enter 失敗，改用備用畫面', err); ck離3D(); CKVok = false; } }
   else ck離3D();
   ckAvoidAt = -1;
   ckCanvas(true);
@@ -1741,7 +1741,7 @@ function setProgress(p) {
 const within = (p, ms, msg) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error(msg), { hang: true })), ms); })]).finally(() => clearTimeout(t)); };
 /* 網路不穩時重試 3 次（每次最多等 15 秒）；明確失敗才自動重新整理一次，都不行才改 2D */
 async function load3D() {
-  const src = './畫面3D.js?v=20270102091544', KEY = 'sky_reload';
+  const src = './畫面3D.js?v=20270102123155', KEY = 'sky_reload';
   for (let i = 0; ; i++) {
     try {
       const m = await within(import(src + (i ? (src.includes('?') ? '&' : '?') + 'r=' + i : '')), 15000, '3D 模組沒有回應');

@@ -2,11 +2,13 @@
    不依賴 DOM 與 three（可在 node 模擬）；畫面由 座艙畫面.js（乙房）讀 state 來畫。規格見 任務/第四批_介面.md。
    座標：X 右、Y 上、Z 南；航向 0＝機頭朝 -Z；海面 Y=0；戰區半徑 1500、高度 20～500。四元數 [x,y,z,w]，順序同 three.js（Euler 'YXZ'）。 */
 
-import { 建地形, 高, 實心, 看得到, 法線, 穿拱, 撞拱, 空地, 中線, 盆地, 谷口, 半寬, 稜線 } from './座艙地形.js?v=20270102091544';
+import { 建地形, 高, 實心, 看得到, 法線, 穿拱, 撞拱, 空地, 中線, 盆地, 谷口, 半寬, 稜線 } from './座艙地形.js?v=20270102123155';
+import { 建首領, 部位表 as 巨部位, 階段表 as 巨階段, 世界膠囊 } from './座艙巨人.js?v=20270102123155'; /* 第六批：巨人首領（招式、部位、姿勢） */
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const TAU = Math.PI * 2, DEG = Math.PI / 180;
 const wrap = a => a - TAU * Math.round(a / TAU);
-let R_FIELD = 1500; const Y_MIN = 20, Y_MAX = 500; /* 第五批：峽谷任務的範圍較大，開場時設定 */
+let R_FIELD = 1500, Y_MAX = 500; const Y_MIN = 20; /* 第五批：峽谷任務的範圍較大，開場時設定；第六批：高度上限每關設定（巨人關 740） */
+let BOSS = null, 陸 = false; /* 第六批：巨人首領引擎；陸＝這關沒有海（墜地） */
 let TER = null, AC = { x: 0, z: 0, r: 1400 }, radT = 0, bumpT = 0, archN = 0; /* 地形、敵機活動中心、雷達照射秒數 */
 const los = (a, b) => !TER || 看得到(TER, a, b);
 const GUN_V = 380, GUN_LIFE = 0.85, GUN_RATE = 1 / 16;
@@ -55,20 +57,19 @@ const 敵 = {
   walker: { 名: '步行機甲', 英: 'WALKER', hp: 60, r: 26, spd: 0, turn: 0.9, gun: 1, msl: 1, w: 5, boom: 3, mech: 1 },
   flymech: { 名: '飛行機甲', 英: 'AERO-MECH', hp: 340, r: 13, spd: 70, turn: 2, gun: 1, msl: 1, w: 6, boom: 4, mech: 1, boss: 1 },
   space: { 名: '空天戰機', 英: 'AEROSPACE', hp: 190, r: 8, spd: 66, turn: 0.8, gun: 1.3, msl: 1.5, w: 4, boom: 4, ace: 1, boss: 1 },
-  boss: { 名: '天穹級母艦', 英: 'CARRIER', hp: 520, r: 34, spd: 22, turn: 0.12, gun: 1.4, msl: 1.4, w: 0, boom: 4, boss: 1 }
+  boss: { 名: '天穹級母艦', 英: 'CARRIER', hp: 520, r: 34, spd: 22, turn: 0.12, gun: 1.4, msl: 1.4, w: 0, boom: 4, boss: 1 },
+  part: { 名: '部位', 英: 'PART', hp: 60, r: 18, spd: 0, turn: 0, gun: 0, msl: 0, w: 1.5, boom: 3, fixed: 1 }, /* 第六批：巨人部位（位置由關節矩陣算） */
+  titan: { 名: '巨人', 英: 'TITAN', hp: 1, r: 80, spd: 0, turn: 0, gun: 0, msl: 0, w: 6, boom: 4, fixed: 1, boss: 1 }
 };
 const 難度 = { 一般: { hp: 0.9, dmg: 0.82, acc: 0.9, fire: 0.9 }, 老手: { hp: 1.12, dmg: 1, acc: 1.1, fire: 1 }, 王牌: { hp: 1.5, dmg: 1.3, acc: 1.4, fire: 1.25 } };
 
+/* 第六批：巨人關的平衡旋鈕（傷＝玩家受傷倍率、血＝部位血量倍率；用 node 模擬調） */
+export const 巨調 = { 一般: { 傷: 0.58, 血: 0.62 }, 老手: { 傷: 0.55, 血: 0.5 }, 王牌: { 傷: 0.42, 血: 0.31 } };
 /* ───────── 任務 ───────── */
 /* 波次：need＝前面各波剩下 ≤ need 架（必要目標）時出現；foes：[種類, 數量, 選項]；opt.esc＝護衛同波第一架 */
 export const 任務表 = [
-  { 名稱: '機甲來襲', 英: 'OP.1 STEEL GIANT', scene: 0, 限時: 480, 說明: '大型飛行機甲現身！擊退先鋒機、清掉護衛，再擊破機甲首領', 開場: 'AWACS：正前方出現人形目標……那是機甲！',
-    waves: [
-      { need: 0, front: 1, foes: [['flymech', 1, { hp: 110, sub: 1 }]], radio: '飛行機甲先鋒，正前方！' },
-      { need: 0, foes: [['drone', 4]], radio: '機甲放出無人機群' },
-      { need: 1, foes: [['su35', 2], ['drone', 1]], radio: 'Su-35 護衛機進入空域，注意後方' },
-      { need: 0, foes: [['flymech', 1]], radio: '警告：機甲首領出現！擊破它' }
-    ] },
+  { 名稱: '機甲來襲', 英: 'OP.1 STEEL GIANT', scene: 5, 限時: 600, 巨人: 1, 高限: 740, 說明: '高達雲端的巨人踩著城鎮站在正前方。繞到四面八方打掉它的部位，最後擊破胸口核心', 開場: 'AWACS：正前方……那不是山，是機器人！高度直達雲層',
+    waves: [] },
   { 名稱: '夕陽護航戰', 英: 'OP.2 SUNSET ESCORT', scene: 1, 限時: 540, 說明: '擊落 Tu-95 轟炸機編隊與護衛，擊沉海上驅逐艦', 開場: 'AWACS：轟炸機編隊與護衛接近，艦隊在下方',
     waves: [
       { need: 0, foes: [['tu95', 2], ['su35', 2, { esc: 1 }], ['destroyer', 1]], radio: 'Tu-95 編隊，Su-35 護衛中' },
@@ -103,9 +104,9 @@ const state = {
   mode: 'pause', t: 0, scene: 0, task: 0, diff: '一般',
   p: { jet: 'f16', x: 0, y: 220, z: 700, q: [0, 0, 0, 1], spd: 55, throttle: 0.6, burner: false, g: 1, hp: 100, maxHp: 100, inv: 0, firing: false,
     yaw: 0, pitch: 0, roll: 0, vx: 0, vy: 0, vz: -55, alive: true, fov: 62, shake: 0, dmg: 0, brake: false, msl: 40, flr: 8, gun: 1200 },
-  foes: [], shots: [], missiles: [], flares: [], items: [], 地形: null,
+  foes: [], shots: [], missiles: [], flares: [], items: [], 地形: null, 巨人: null, 危險: [], /* 第六批：巨人姿勢與危險物（畫面讀） */
   lock: { id: 0, k: 0 }, events: [],
-  hud: { tgt: 0, lead: null, way: null, warn: { msl: 0, low: 0, out: 0, high: 0, ter: 0, rad: 0 }, obj: '', radio: [], inc: [], mPerU: 6 }, /* mPerU：每世界單位幾公尺（HUD 距離與雷達共用） */
+  hud: { tgt: 0, lead: null, way: null, warn: { msl: 0, low: 0, out: 0, high: 0, ter: 0, rad: 0 }, obj: '', radio: [], inc: [], mPerU: 6, emp: 0 }, /* mPerU：每世界單位幾公尺（HUD 距離與雷達共用） */
   stats: { kills: 0, 擊落分: 0, boss: 0, su57: 0, su: 0, hurt: 0, t0: 0 },
   end: null, result: null
 };
@@ -130,6 +131,26 @@ function sound3(n, x, y, z, a) {
   const pan = (dx * PB.r[0] + dy * PB.r[1] + dz * PB.r[2]) / d; call(n, a, pan, d);
 }
 
+/* 第六批：巨人首領引擎用的介面（座艙巨人.js 不碰內部變數） */
+const 巨ctx = {
+  state, get 血() { return 巨調[state.diff].血; }, get D() { return 難度[state.diff]; }, rnd: () => rnd(), nid: () => nid++, yaw0: Math.PI,
+  radio: (t, w) => radio(t, w), ev: (...a) => ev(...a), hurt: (...a) => hurt(...a), sound: (n, x, y, z, a) => sound3(n, x, y, z, a),
+  kill: f => kill(f),
+  shoot(x, y, z, spread, v, dmg, src) { /* 前臂砲：瞄準玩家前置量 */
+    const p = state.p; if (!p.alive || state.end) return; const d = Math.hypot(p.x - x, p.y - y, p.z - z), t = d / v;
+    let ax = p.x + p.vx * t - x, ay = p.y + p.vy * t - y, az = p.z + p.vz * t - z; const n = Math.hypot(ax, ay, az);
+    ax += (rnd() - 0.5) * 2 * spread * n; ay += (rnd() - 0.5) * 2 * spread * n; az += (rnd() - 0.5) * 2 * spread * n;
+    shot(false, x, y, z, ax, ay, az, v, 4, dmg * 難度[state.diff].dmg); const s0 = state.shots[state.shots.length - 1]; if (s0 && !s0.own) { s0.src = src || 'titan'; s0.fid = BOSS ? BOSS.body.id : 0; }
+    if (d < 700) sound3('enemyShot', x, y, z);
+  },
+  missile(x, y, z, vx, vy, vz) { /* 肩砲：巨人自己的飛彈最多同時 4 枚（不佔一般敵機的名額） */
+    let n = 0; for (const m of state.missiles) if (!m.own && m.titan) n++; if (n >= 4 || !state.p.alive || state.end) return false;
+    const D = 難度[state.diff], m = { id: nid++, own: false, titan: 1, x, y, z, q: [0, 0, 0, 1], vx, vy, vz, tgt: -1, fid: BOSS ? BOSS.body.id : 0, flare: 0, life: 9, turn: 1.15 * (1 + (D.acc - 1) * 0.5), v: Math.hypot(vx, vy, vz), vmax: 125, dmg: 18 * D.dmg, age: 0 };
+    state.missiles.push(m); ev('fire', x, y, z, 1, { own: false, missile: m.id }); sound3('missile', x, y, z); return true;
+  },
+  spawn(type, x, y, z, o) { if (airCount() >= MAX_AIR) return null; const f = spawn(type, x, z, o); f.y = y; if (o && o.yaw !== undefined) f.yaw = o.yaw; f.ai = 'attack'; f.aiT = 20; return f; }
+};
+
 /* ───────── 開始／結束 ───────── */
 function start(o = {}) {
   opt = o; sfx = o.sfx || {}; keys = o.keys || new Set(); bot = !!o.bot; god = !!o.god; invertY = !!o.invert;
@@ -144,6 +165,7 @@ function start(o = {}) {
   Object.assign(state.stats, { kills: 0, 擊落分: 0, boss: 0, su57: 0, su: 0, hurt: 0, t0: 0, 石拱: 0, 首領種: [] });
   TER = T.地形 && o.無地形 !== true ? 建地形(T.地形) : null; state.地形 = TER; state.items = TER ? TER.items : []; radT = bumpT = 0;
   const 谷 = TER && TER.kind === '峽谷'; R_FIELD = 谷 ? 2420 : 1500; AC = 谷 ? { x: 盆地.x, z: 盆地.z, r: 620 } : { x: 0, z: 0, r: 1400 };
+  Y_MAX = T.高限 || 500; 陸 = !!T.巨人; h.emp = 0; state.危險 = []; state.巨人 = null; BOSS = null; if (!TER) state.items = [];
   /* 座機：沿用機型數值與永久升級（機砲、飛彈、裝甲、機動；炸彈升級改成熱焰彈數） */
   const B = o.機型 || {}, u = o.升級 || {}, q = k => clamp(u[k] | 0, 0, 5);
   J = {
@@ -157,11 +179,13 @@ function start(o = {}) {
   const p = state.p;
   Object.assign(p, { jet: o.jet || 'f16', x: 0, y: 220, z: 900, yaw: 0, pitch: 0, roll: 0, spd: 55, throttle: 0.6, burner: false, brake: false, g: 1,
     maxHp: 100 + 15 * J.armor, inv: 2, firing: false, alive: true, fov: baseFov(), shake: 0, dmg: 0, msl: 60, flr: J.flr, gun: 1500 });
-  if (谷) { p.z = 2060; p.x = 中線(p.z); p.y = 80; p.yaw = yawTo(中線(1960) - p.x, -100); } else if (TER) p.y = 260;
+  if (谷) { p.z = 2060; p.x = 中線(p.z); p.y = 80; p.yaw = yawTo(中線(1960) - p.x, -100); } else if (TER) p.y = 260; else if (T.巨人) { p.y = 300; p.z = 1250; } /* 遠一點開場：看得到巨人全身 */
   p.hp = p.maxHp; setQ(p.q, 0, p.yaw, 0); basis(p, PB); p.vx = PB.f[0] * p.spd; p.vy = 0; p.vz = PB.f[2] * p.spd;
   yawV = pitV = keyX = keyY = 0; waveI = 0; queue.length = 0; flrRe = 20; reGunF = false; gunRe = 0; mslRe = 25; frozen = null; latch.msl = latch.flr = -9;
   noise = o.noise && o.noise.deg >= 0 ? { deg: +o.noise.deg, delay: Math.max(0, o.noise.delay | 0), s: (o.noise.seed >>> 0) || 7 } : null; nzT = 0; nzY = nzP = 0; nzQ.length = 0; fireT = 0; mslT = 0; flrT = 0; mslEdge = flrEdge = false; beepT = alarmT = pullT = 0; lockedOnce = 0; atkT = 0; endT = 0; flashHurt = 0; lastLockId = 0;
+  tb = { mode: 'out', t: 3.5, side: 1, id: 0 }; if (T.巨人) BOSS = 建首領(巨ctx);
   radio(T.地形 && !TER ? 'AWACS：改飛空曠空域，沒有山壁掩護，小心飛彈' : T.開場); nextWave();
+  if (o.提示) radio(o.提示, true); 傷列.length = 0;
   call('engine', 0.6, false);
   return state;
 }
@@ -178,7 +202,7 @@ function nextWave() {
   let lead = null, n = 0;
   for (const [type, cnt, o] of w.foes) for (let i = 0; i < cnt; i++) { queue.push({ type, o: o || {}, cx, cz, i: w.front ? 1 : n++, lead: () => lead, setLead: f => { if (!lead) lead = f; } }); }
 }
-function airCount() { let n = 0; for (const f of state.foes) if (!f.dead && !敵[f.type].sea) n++; return n; }
+function airCount() { let n = 0; for (const f of state.foes) if (!f.dead && !敵[f.type].sea && !敵[f.type].fixed) n++; return n; }
 function spawnQueued() {
   while (queue.length) {
     const s = queue[0], T = 敵[s.type];
@@ -274,10 +298,32 @@ function updPlayer(dt, I) {
   if (p.inv > 0) p.inv -= dt;
   flashHurt = Math.max(0, flashHurt - dt * 2);
   /* 撞海 */
-  if (p.y <= 1.5) { if (god || state.end) { p.y = 2; p.pitch = 10 * DEG; } else { ev('splash', p.x, 0, p.z, 3); p.hp = 0; p.alive = false; p.dmg = 1; call('boom', 3, 0, 0); lose('墜海'); } }
+  if (p.y <= 1.5) { if (god || state.end) { p.y = 2; p.pitch = 10 * DEG; } else { if (陸) ev('explode', p.x, 1, p.z, 2, { player: true, ground: true }); else ev('splash', p.x, 0, p.z, 3); p.hp = 0; p.alive = false; p.dmg = 1; call('boom', 3, 0, 0); lose(陸 ? '墜地' : '墜海'); } }
+  if (BOSS && p.alive) titanBump(x0, y0, z0);
+  if (!TER && state.items.length && !state.end && p.alive) pickItems(26);
   /* 警告音 */
   if (h.warn.low && (pullT -= dt) <= 0) { pullT = 0.8; call('pullUp'); }
   call('engine', p.throttle, p.burner);
+}
+
+/* 第六批：撞到巨人身體：受傷並彈開（同一次碰撞只算一次傷害） */
+function titanBump(x0, y0, z0) {
+  const p = state.p, c = BOSS.撞([x0, y0, z0], [p.x, p.y, p.z], 3); if (!c) return;
+  let nx = p.x - c.q[0], ny = p.y - c.q[1], nz = p.z - c.q[2]; const L = Math.hypot(nx, ny, nz) || 1; nx /= L; ny /= L; nz /= L;
+  p.x = c.q[0] + nx * (c.r + 6); p.y = Math.max(10, c.q[1] + ny * (c.r + 6)); p.z = c.q[2] + nz * (c.r + 6);
+  for (let n = 0; n < 8; n++) { /* 推離一塊後可能落進隔壁裝甲：繼續推到全部離開 */
+    let b = null, m = 3.5; for (const C of BOSS.caps) { const d = BOSS.離(C, p) - C.r; if (d < m) { m = d; b = C; } } if (!b) break;
+    const q = BOSS.近點(b, p); let ex = p.x - q[0], ey = p.y - q[1], ez = p.z - q[2]; const el = Math.hypot(ex, ey, ez) || 1; ex = ex / el + nx * 0.6; ey = ey / el + ny * 0.6; ez = ez / el + nz * 0.6;
+    const e2 = Math.hypot(ex, ey, ez) || 1, go = b.r + 6 - el; p.x += ex / e2 * Math.max(4, go); p.y = Math.max(10, p.y + ey / e2 * Math.max(4, go)); p.z += ez / e2 * Math.max(4, go); nx = ex / e2; ny = ey / e2; nz = ez / e2;
+  }
+  const vd = p.vx * nx + p.vy * ny + p.vz * nz; if (vd < 0) { const vx = p.vx - 2 * vd * nx, vy = p.vy - 2 * vd * ny, vz = p.vz - 2 * vd * nz; p.yaw = yawTo(vx, vz); p.pitch = clamp(Math.atan2(vy, Math.hypot(vx, vz)), -50 * DEG, 50 * DEG); }
+  yawV = pitV = 0; setQ(p.q, p.pitch, p.yaw, p.roll); basis(p, PB); p.vx = PB.f[0] * p.spd; p.vy = PB.f[1] * p.spd; p.vz = PB.f[2] * p.spd;
+  if (BOSS.揮中(c.i)) bumpT = 0.8; else if (bumpT <= 0) { bumpT = 0.8; ev('hit', p.x, p.y, p.z, 2); call('boom', 1, 0, 0); hurt(14 * 難度[state.diff].dmg, p.x, p.y, p.z, 'titan'); radio('撞上巨人！', true); } else bumpT = Math.max(bumpT, 0.45);
+}
+/* 補給（沒有地形的關卡：巨人換階段時投下） */
+function pickItems(R) {
+  const p = state.p;
+  for (const it of state.items) if (!it.got && Math.abs(it.z - p.z) < R && Math.hypot(it.x - p.x, it.y - p.y, it.z - p.z) < R) { it.got = 1; if (it.type === 'fix') { p.hp = Math.min(p.maxHp, p.hp + 30); p.dmg = clamp(1 - p.hp / p.maxHp, 0, 1); radio('取得維修：機體 +30'); } else { p.msl = Math.min(80, p.msl + 10); p.gun = Math.min(2000, p.gun + 400); radio('取得彈藥：飛彈 +10、機砲 +400'); } call('lockOn'); }
 }
 
 /* ───────── 山壁：碰撞、警告、雷達、石拱、補給 ───────── */
@@ -320,13 +366,14 @@ function updLock(dt) {
   const p = state.p, L = state.lock, h = state.hud;
   let best = null, bestA = 9, near = null, nearS = 1e9;
   for (const f of state.foes) {
-    if (f.dead) continue;
+    if (f.dead || f.armor || (f.type === 'part' && !f.露出)) continue; /* 第六批：巨人本體不能鎖；部位背對玩家時不能鎖 */
     const dx = f.x - p.x, dy = f.y - p.y, dz = f.z - p.z, d = Math.hypot(dx, dy, dz), a = angTo(PB.f, dx, dy, dz);
     if (TER && a < 0.6 && !los(p, f)) continue; /* 山壁後面看不到：不能鎖定 */
     const sc = f.id === L.id ? a - 0.05 : a; /* 已在鎖的目標優先保留 */
     if (d < LOCK_RANGE && a < LOCK_CONE && sc < bestA) { best = f; bestA = sc; }
     const s = a * 900 + d * 0.3; if (a < 0.6 && s < nearS) { near = f; nearS = s; }
   }
+  if (h.emp > 0) best = null; /* EMP：不能鎖定 */
   if (best && p.alive) {
     if (best.id !== L.id) { L.id = best.id; L.k = 0; lockedOnce = 0; }
     L.k = Math.min(1, L.k + dt / LOCK_TIME);
@@ -378,7 +425,7 @@ function updWeapons(dt, I) {
   if (mPress && mslT <= 0 && p.msl > 0) {
     mslT = 0.4; p.msl--; side = -side; latch.msl = -9;
     const L = state.lock; let tgt = L.k >= 1 ? L.id : 0, weak = false;
-    if (!tgt) { let bestA = 8 * DEG; for (const f of state.foes) { if (f.dead) continue; const a = angTo(PB.f, f.x - p.x, f.y - p.y, f.z - p.z); if (a < bestA && dist3(f, p) < LOCK_RANGE && los(p, f)) { bestA = a; tgt = f.id; weak = true; } } }
+    if (!tgt && !(state.hud.emp > 0)) { let bestA = 8 * DEG; for (const f of state.foes) { if (f.dead || f.armor || (f.type === 'part' && !f.露出)) continue; const a = angTo(PB.f, f.x - p.x, f.y - p.y, f.z - p.z); if (a < bestA && dist3(f, p) < LOCK_RANGE && los(p, f)) { bestA = a; tgt = f.id; weak = true; } } }
     const x = p.x + PB.r[0] * side * 1.6 - PB.u[0] * 0.7, y = p.y + PB.r[1] * side * 1.6 - PB.u[1] * 0.7, z = p.z + PB.r[2] * side * 1.6 - PB.u[2] * 0.7;
     const m = { id: nid++, own: true, x, y, z, q: [0, 0, 0, 1], vx: p.vx, vy: p.vy - 3, vz: p.vz, tgt, flare: 0, life: 7, turn: weak ? J.mslTurn * 0.55 : J.mslTurn, v: p.spd + 10, vmax: J.mslV, dmg: J.msl, age: 0 };
     state.missiles.push(m); ev('fire', x, y, z, 1, { own: true, missile: m.id });
@@ -424,7 +471,7 @@ function assignRoles() {
   const p = state.p, c = [];
   let chased = null, chasedD = 1e9;
   for (const f of state.foes) {
-    if (f.dead || 敵[f.type].sea || f.run || 敵[f.type].mech || f.type === 'boss' || f.type === 'tu95') continue;
+    if (f.dead || 敵[f.type].sea || f.run || 敵[f.type].mech || 敵[f.type].fixed || f.type === 'boss' || f.type === 'tu95') continue;
     const d = dist3(f, p), a = angTo(PB.f, f.x - p.x, f.y - p.y, f.z - p.z);
     if (d < 450 && a < 0.5 && d < chasedD) { chased = f; chasedD = d; }
     c.push(f);
@@ -440,6 +487,7 @@ function assignRoles() {
 }
 function updFoe(f, dt) {
   const T = 敵[f.type], D = 難度[state.diff], p = state.p;
+  if (T.fixed) { if (f.hit > 0) f.hit -= dt; if (f.dead) f.dead += dt; return; } /* 第六批：部位、巨人本體由 座艙巨人.js 移動 */
   f.age += dt; if (f.type === 'walker' && (f.dead || state.end)) { f.vx = f.vy = f.vz = 0; f.spd = 0; if (f.dead) { f.dead += dt; f.y -= 5 * dt; f.roll += 0.3 * dt; } setQ(f.q, 0, f.yaw, f.roll); if (f.dead && rnd() < dt * 4) sound3('boom', f.x, f.y, f.z, 2); return; } if (f.hit > 0) f.hit -= dt;
   if (f.dead) { f.dead += dt; if (T.sea) { f.y -= 1.2 * dt; f.pitch += 0.02 * dt; } else { f.y -= (f.type === 'walker' ? 5 : 20) * dt; f.roll += (敵[f.type].mech ? 0.35 : 1.5) * dt; } if ((f.boss || 敵[f.type].mech) && rnd() < dt * 4) sound3('boom', f.x, f.y, f.z, 3); /* 母艦連環爆炸的畫面由 座艙畫面.js 自己加，這裡只放聲音 */ moveFoe(f, dt); return; }
   if (state.end) { if (!T.sea) { f.roll *= 0.97; if (f.y < 60) f.pitch = Math.min(0.2, f.pitch + dt * 0.5); } moveFoe(f, dt); if (T.sea) f.y = 0; return; } /* M2：勝負已定，敵機只照原方向飛，不再攻擊 */
@@ -568,28 +616,35 @@ function enemyMissile(f) {
 
 /* ───────── 子彈、飛彈、熱焰彈 ───────── */
 function hurt(dmg, x, y, z, src) {
-  const p = state.p; if (!p.alive || p.inv > 0 || state.end) return; /* M2：勝負已定後不再受傷 */
+  const p = state.p; if (!p.alive || p.inv > 0 || state.end) return;
+  if (BOSS && !結傷) { 傷列.push([dmg, x, y, z, src]); return; } /* 巨人關：這一步的傷害先記下，步末再結算（結果和子彈處理順序無關） */ /* M2：勝負已定後不再受傷 */
+  if (BOSS) dmg *= 巨調[state.diff].傷;
   ev('hurt', x, y, z, dmg / 10, { src });
   if (god) { flashHurt = 0.4; return; }
   p.hp -= dmg; state.stats.hurt++; flashHurt = Math.min(1, 0.35 + dmg / 40); p.dmg = clamp(1 - p.hp / p.maxHp, 0, 1);
   if (dmg >= 10) p.inv = 0.5 + J.inv;
   call('hurt');
-  if (p.hp <= 0) { p.hp = 0; p.alive = false; ev('explode', p.x, p.y, p.z, 2, { player: true }); call('boom', 3, 0, 0); lose('被擊落'); }
+  if (p.hp <= 0) { 陣亡(); }
 }
+const 傷列 = []; let 結傷 = false; /* 巨人關：同一步先算玩家打中的部位（回血、核心擊破），再算玩家受傷；核心已破就不再受傷 */
+function 結算傷害() { if (!(BOSS && BOSS.fall)) { 結傷 = true; for (const a of 傷列) hurt(...a); 結傷 = false; } 傷列.length = 0; }
+function 陣亡() { const p = state.p; p.hp = 0; p.alive = false; ev('explode', p.x, p.y, p.z, 2, { player: true }); call('boom', 3, 0, 0); lose('被擊落'); }
 function damage(f, d, x, y, z) {
-  if (f.dead || state.end) return;
+  if (f.dead || state.end || f.armor) return;
+  if (f.type === 'part' && BOSS) d *= BOSS.倍率(f); /* 核心平時只吃 40% */
   f.hp -= d; f.hit = 0.1; ev('hit', x, y, z, d > 5 ? 1 : 0.3, { id: f.id });
   if (f.hp <= 0) kill(f); else if (d > 5) sound3('hit', x, y, z);
 }
 function kill(f) {
   const T = 敵[f.type], st = state.stats;
+  if (f.type === 'part') { f.hp = 0; f.dead = 0.001; st.擊落分 += T.w; if (state.lock.id === f.id) { state.lock.id = 0; state.lock.k = 0; } if (BOSS) BOSS.毀(f); return; } /* 第六批：部位被毀由引擎處理（爆炸、階段） */
   f.hp = 0; f.dead = 0.001;
   ev('explode', f.x, f.y, f.z, T.boom, { id: f.id, kind: f.type });
   if (T.sea) ev('splash', f.x, 0, f.z, 3, { id: f.id });
   sound3('boom', f.x, f.y, f.z, T.boom);
   st.kills++; st.擊落分 += T.w;
   if (f.type === 'su57') st.su57++; if (f.type === 'su35' || f.type === 'su57') st.su++;
-  if (f.boss) { st.boss++; st.首領種.push(f.type); radio(T.名 + ' 擊破！', false); }
+  if (f.boss) { st.boss++; st.首領種.push(f.type); if (f.type !== 'titan') radio(T.名 + ' 擊破！', false); }
   else radio(T.名 + ' 擊落' + (f.type === 'destroyer' ? '（擊沉）' : ''));
   if (state.lock.id === f.id) { state.lock.id = 0; state.lock.k = 0; }
 }
@@ -599,11 +654,12 @@ function updShots(dt) {
     const s = A[i]; s.life -= dt;
     const vx = s.vx * dt, vy = s.vy * dt, vz = s.vz * dt; let hit = false;
     if (s.own) {
-      for (const f of state.foes) { if (f.dead) continue; const r = f.r * 1.15 + 0.6; if (Math.abs(f.x - s.x) > r + 8 || Math.abs(f.z - s.z) > r + 8) continue; if (segD2(s.x, s.y, s.z, vx - f.vx * dt, vy - f.vy * dt, vz - f.vz * dt, f.x - f.vx * dt, f.y - f.vy * dt, f.z - f.vz * dt) < r * r) { damage(f, s.dmg, s.x, s.y, s.z); hit = true; break; } } /* L11：用子彈對目標的相對運動做線段測試（目標本步已先移動） */
+      for (const f of state.foes) { if (f.dead || f.armor) continue; if (f.type === 'part' && f.n[0] * s.vx + f.n[1] * s.vy + f.n[2] * s.vz > -0.05 * GUN_V) continue; /* 部位背面：交給裝甲判定 */ const r = f.r * 1.15 + 0.6; if (Math.abs(f.x - s.x) > r + 8 || Math.abs(f.z - s.z) > r + 8) continue; if (segD2(s.x, s.y, s.z, vx - f.vx * dt, vy - f.vy * dt, vz - f.vz * dt, f.x - f.vx * dt, f.y - f.vy * dt, f.z - f.vz * dt) < r * r) { damage(f, s.dmg, s.x, s.y, s.z); hit = true; break; } } /* L11：用子彈對目標的相對運動做線段測試（目標本步已先移動） */
+      if (!hit && BOSS) { const c = BOSS.撞([s.x, s.y, s.z], [s.x + vx, s.y + vy, s.z + vz], 0.5); if (c) { hit = true; if (rnd() < 0.3) ev('hit', s.x + vx * c.s, s.y + vy * c.s, s.z + vz * c.s, 0.3, { armor: true }); } } /* 裝甲：只冒火花，不扣血 */
     } else if (p.alive && segD2(s.x, s.y, s.z, vx - p.vx * dt, vy - p.vy * dt, vz - p.vz * dt, p.x - p.vx * dt, p.y - p.vy * dt, p.z - p.vz * dt) < 2.6 * 2.6) { hurt(s.dmg, s.x, s.y, s.z, s.src || 'gun'); hit = true; }
     s.x += vx; s.y += vy; s.z += vz;
     if (!hit && TER && 實心(TER, s.x, s.y, s.z)) { hit = true; if (rnd() < 0.5) ev('hit', s.x - vx, s.y - vy, s.z - vz, 0.3); } /* 打在山壁上 */
-    if (hit || s.life <= 0 || s.y < 0) { if (s.y < 0 && !hit && s.own && rnd() < 0.15) ev('splash', s.x, 0, s.z, 0.3); A.splice(i, 1); }
+    if (hit || s.life <= 0 || s.y < 0) { if (s.y < 0 && !hit && s.own && !陸 && rnd() < 0.15) ev('splash', s.x, 0, s.z, 0.3); A.splice(i, 1); }
   }
 }
 function updMissiles(dt) {
@@ -625,16 +681,17 @@ function updMissiles(dt) {
     const ox = m.x, oy = m.y, oz = m.z; m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt;
     setQ(m.q, Math.asin(clamp(fy, -1, 1)), yawTo(fx, fz), 0);
     let boom = false;
-    if (m.own && !m.miss) { for (const f of state.foes) { if (f.dead) continue; const r = f.r + 3.5; if (segD2(ox, oy, oz, m.x - ox, m.y - oy, m.z - oz, f.x, f.y, f.z) < r * r) {
+    if (m.own && !m.miss) { for (const f of state.foes) { if (f.dead || f.armor) continue; if (f.type === 'part' && f.n[0] * m.vx + f.n[1] * m.vy + f.n[2] * m.vz > -0.05 * m.v) continue; const r = f.r + 3.5; if (segD2(ox, oy, oz, m.x - ox, m.y - oy, m.z - oz, f.x, f.y, f.z) < r * r) {
       /* 近炸：閃避中的戰機有機會躲掉（王牌更會躲），大型目標一定命中且傷害較高 */
       const T = 敵[f.type], big = T.r >= 9, pHit = big || f.type === 'drone' ? 1 : f.ai === 'evade' ? (T.ace ? 0.4 : 0.55) : 0.85;
       if (f.id === m.tgt && rnd() > pHit) { m.miss = 1; m.tgt = 0; m.life = Math.min(m.life, 0.5); if (T.ace) radio('王牌機閃過飛彈'); break; }
       damage(f, m.dmg * (big ? 1.4 : 1), m.x, m.y, m.z); boom = true; break; } } }
     else if (p.alive && m.tgt === -1 && segD2(ox, oy, oz, m.x - ox, m.y - oy, m.z - oz, p.x, p.y, p.z) < 3.6 * 3.6) { hurt(m.dmg, m.x, m.y, m.z, 'msl'); boom = true; }
     if (m.flare && T && dist3(m, T) < 5) boom = true;
+    if (!boom && m.own && BOSS && BOSS.撞([ox, oy, oz], [m.x, m.y, m.z], 1)) boom = true; /* 打在裝甲上：爆炸但不扣血 */
     if (!boom && TER && (m.own || m.age > 0.3) && 實心(TER, m.x, m.y, m.z)) { boom = true; if (!m.own && m.tgt === -1) radio('山壁擋下飛彈！'); }
     if (boom || m.life <= 0 || m.y < 0) {
-      if (m.y < 0) ev('splash', m.x, 0, m.z, 1); else ev('explode', m.x, m.y, m.z, boom ? 1 : 0.6, { missile: m.id });
+      if (m.y < 0 && !陸) ev('splash', m.x, 0, m.z, 1); else ev('explode', m.x, m.y, m.z, boom ? 1 : 0.6, { missile: m.id });
       sound3('boom', m.x, m.y, m.z, 1); A.splice(i, 1); continue;
     }
     if (!m.own && m.tgt === -1 && !m.flare) { const d = dist3(m, p); if (d < 1000) { h.inc.push(m.id); nearest = Math.min(nearest, d); } } /* 已被熱焰彈引開的不再警告 */
@@ -647,7 +704,7 @@ function updMissiles(dt) {
 /* ───────── 勝負 ───────── */
 /* M1/M2：判定勝負的同一步就凍結成績（擊落、受傷、耐久、秒數＝end.t），遊戲.js 立刻結算存檔；之後只剩演出 */
 function lose(why) { if (state.end) return; state.end = { win: false, why, t: state.t }; frozen = null; frozen = result(); endT = 2.4; radio(why === '時間到' ? '任務時間到，撤退' : 'EJECT・EJECT・EJECT', true); }
-function win() { if (state.end) return; state.end = { win: true, why: '任務完成', t: state.t }; frozen = null; frozen = result(); endT = 3; radio('任務完成・RTB', false); }
+function win() { if (state.end) return; state.end = { win: true, why: '任務完成', t: state.t }; frozen = null; frozen = result(); endT = BOSS ? 7.5 : 3; /* 巨人倒下的演出較長 */ radio('任務完成・RTB', false); }
 function result() {
   if (frozen) return Object.assign({}, frozen);
   const st = state.stats, T = 任務表[state.task], E = state.end;
@@ -665,15 +722,17 @@ function step(dt) {
   updWeapons(dt, I);
   if (!state.end) { spawnQueued(); if ((atkT -= dt) <= 0) { atkT = 0.5; assignRoles(); } }
   for (const f of state.foes) updFoe(f, dt);
+  if (BOSS) BOSS.step(dt);
   for (let i = state.foes.length - 1; i >= 0; i--) { const f = state.foes[i]; if (f.dead && f.dead > (敵[f.type].boss || f.type === 'walker' ? 2.2 : 敵[f.type].sea ? 4 : 0.01)) state.foes.splice(i, 1); }
   updShots(dt);
   updMissiles(dt);
+  if (傷列.length) 結算傷害();
   /* 波次與目標 */
   const W = 任務表[state.task].waves, cnt = () => { let n = queue.length; for (const f of state.foes) if (req(f)) n++; return n; };
   let left = cnt();
   if (!state.end && waveI < W.length && left <= W[waveI].need) { nextWave(); left = cnt(); }
   let total = 0; for (let i = waveI; i < W.length; i++) for (const [, n] of W[i].foes) total += n;
-  state.hud.obj = '目標 ' + (left + total) + '　' + 任務表[state.task].名稱;
+  state.hud.obj = BOSS ? (BOSS.g.倒下 ? '巨人倒下' : 巨階段[BOSS.g.階段].名 + '：' + 巨階段[BOSS.g.階段].obj) : '目標 ' + (left + total) + '　' + 任務表[state.task].名稱;
   state.hud.left = left + total;
   if (!state.end && left === 0 && waveI >= W.length) { win(); for (const f of state.foes) if (f.opt && !f.dead) { f.hp = 0; f.dead = 0.001; ev('explode', f.x, f.y, f.z, 敵[f.type].boom, { id: f.id, kind: f.type }); sound3('boom', f.x, f.y, f.z, 1); } } /* L19：清場只播爆炸，不再計擊落、不廣播 */
   if (!state.end && state.t > 任務表[state.task].限時) lose('時間到');
@@ -681,9 +740,58 @@ function step(dt) {
 }
 
 /* ───────── 自動駕駛（測試用 bot） ───────── */
+/* 第六批：打巨人。繞到部位朝向的那一側 → 衝進去射擊 → 靠近就側轉脫離；途中躲紅圈、光束、巨石、手臂、衝擊波 */
+let tb = { mode: 'out', t: 0, side: 1, id: 0 };
+function titanBot(I, dt) {
+  const p = state.p, g = state.巨人, H0 = 640; tb.t += dt;
+  const parts = state.foes.filter(f => f.type === 'part' && !f.dead); let T = null, best = 1e9;
+  const keep = parts.find(f => f.id === tb.id); if (keep && (tb.mode === 'in' || tb.t < 12)) T = keep; /* 一輪打完才換目標 */
+  else for (const f of parts) { const d = dist3(f, p), on = f.n[0] * (p.x - f.x) + f.n[1] * (p.y - f.y) + f.n[2] * (p.z - f.z); const s = d - on / d * 420 + (f.k === 'core' ? 120 : 0); if (s < best) { best = s; T = f; } }
+  let gx = 0, gy = 420, gz = 700, d = 999, aim = false;
+  if (T) {
+    if (T.id !== tb.id) { tb.id = T.id; tb.mode = 'out'; tb.t = Math.min(tb.t, 3.5); }
+    d = dist3(T, p); const on = (T.n[0] * (p.x - T.x) + T.n[1] * (p.y - T.y) + T.n[2] * (p.z - T.z)) / d;
+    if (tb.mode === 'in' && (d < 225 || on < 0.05 || tb.t > 14)) { tb.mode = 'out'; tb.t = 0; const a = (p.x - g.x) * -p.vz + (p.z - g.z) * p.vx; tb.side = a > 0 ? 1 : -1; }
+    else if (tb.mode === 'out' && tb.t > 3.5 && on > 0.25 && d > 400) { tb.mode = 'in'; tb.t = 0; }
+    if (tb.mode === 'in') { const L = state.hud.lead && state.hud.tgt === T.id ? state.hud.lead : [T.x, T.y, T.z]; gx = L[0]; gy = L[1]; gz = L[2]; aim = true; }
+    else {
+      const rx = p.x - g.x, rz = p.z - g.z, r = Math.hypot(rx, rz) || 1;
+      if (tb.t < 3.5) { gx = p.x + rx / r * 200 - rz / r * tb.side * -160; gz = p.z + rz / r * 200 + rx / r * tb.side * -160; gy = clamp(T.y, 170, 640); } /* 脫離：往外＋側向 */
+      else { const nh = Math.hypot(T.n[0], T.n[2]) || 1, wx = T.x + T.n[0] / nh * 620, wz = T.z + T.n[2] / nh * 620; gx = wx; gz = wz; gy = clamp(T.y + T.n[1] * 200, 170, 640);
+        const da = wrap(Math.atan2(wz - g.z, wx - g.x) - Math.atan2(rz, rx)); if (Math.abs(da) > 0.5) { const a = Math.atan2(rz, rx) + Math.sign(da) * 0.5, R = clamp(r, 520, 800); gx = g.x + Math.cos(a) * R; gz = g.z + Math.sin(a) * R; } } /* 沿著圓周繞過去，不穿過身體 */
+    }
+  }
+  if (!aim && tb.t > 1) for (const it of state.items) if (!it.got && (it.type === 'fix' ? p.hp < p.maxHp * 0.75 : p.msl < 15) && dist3(it, p) < 900) { gx = it.x; gy = it.y; gz = it.z; break; }
+  let dx = gx - p.x, dy = gy - p.y, dz = gz - p.z;
+  if (noise && aim) {
+    if (nzT-- <= 0) { nzT = 35; const nr = () => { noise.s = (noise.s * 1664525 + 1013904223) >>> 0; return noise.s / 4294967296; }; nzY = (nr() * 2 - 1) * noise.deg * DEG; nzP = (nr() * 2 - 1) * noise.deg * DEG; }
+    const L0 = Math.hypot(dx, dy, dz) || 1, yw = yawTo(dx, dz) + nzY, pt = clamp(Math.atan2(dy, Math.hypot(dx, dz)) + nzP, -1.5, 1.5);
+    dx = -Math.sin(yw) * Math.cos(pt) * L0; dy = Math.sin(pt) * L0; dz = -Math.cos(yw) * Math.cos(pt) * L0;
+  }
+  I.x = uncurve(clamp(-wrap(yawTo(dx, dz) - p.yaw) * 2.6, -1, 1)); I.y = uncurve(clamp((Math.atan2(dy, Math.hypot(dx, dz)) - p.pitch) * 3, -1, 1));
+  const a = angTo(PB.f, dx, dy, dz); I.gun = aim && d < 330 && a < 3 * DEG;
+  const inAir = state.missiles.filter(m => m.own && m.tgt === (T && T.id)).length;
+  I.msl = !!T && state.lock.k >= 1 && state.lock.id === T.id && (state.t * 10 | 0) % 2 === 0 && inAir < 2; I.ab = !aim;
+  /* 躲避：巨石、紅圈、光束、手臂、衝擊波、飛彈 */
+  const act = g.動作, hd = Math.hypot(p.x - g.x, p.z - g.z);
+  for (const h of state.危險) {
+    if (h.k === 'flak') { const t = h.T - h.t, q = Math.hypot(p.x + p.vx * t - h.x, p.y + p.vy * t - h.y, p.z + p.vz * t - h.z); if (q < h.r + 12) { I.x = (h.x - p.x) * PB.r[0] + (h.z - p.z) * PB.r[2] > 0 ? -1 : 1; I.y = p.y > 400 ? -0.8 : 0.8; I.ab = true; } }
+    else if (h.k === 'rock') { const rx = h.x - p.x, ry = h.y - p.y, rz = h.z - p.z, vx = h.vx - p.vx, vy = h.vy - p.vy, vz = h.vz - p.vz, t = clamp(-(rx * vx + ry * vy + rz * vz) / (vx * vx + vy * vy + vz * vz), 0, 4), q = Math.hypot(rx + vx * t, ry + vy * t, rz + vz * t); if (t > 0 && q < 45) { I.x = tb.side; I.y = p.y > 400 ? -1 : 1; I.ab = true; } }
+    else if (h.k === 'shock' && p.y < h.h + 20 && Math.hypot(p.x - h.x, p.z - h.z) < h.r + 450) I.y = 1;
+  }
+  if ((act === 'beam' && g.蓄力 > 0.45 && g.光束 === null && g.核心開 > 0.9 && g.動作t < 3) || g.光束) { const c = g.核心, yw = yawTo(p.x - c[0], p.z - c[2]), w = wrap(p.yaw - yw); const on = Math.abs(wrap(yw - g.yaw)) < 1.3; if (on) { I.x = uncurve(clamp(-wrap(yw + (w >= 0 ? 1 : -1) * 1.5 - p.yaw) * 2.6, -1, 1)); I.ab = true; } }
+  if (act === 'sweep' && g.動作t < 2.7 && hd < 0.68 * H0) { const o = yawTo(p.x - g.x, p.z - g.z); I.x = uncurve(clamp(-wrap(o - p.yaw) * 2.6, -1, 1)); I.ab = true; I.gun = false; }
+  /* 不撞身體：前方 1.6 秒 */
+  { const c = BOSS.撞([p.x, p.y, p.z], [p.x + p.vx * 1.7, p.y + p.vy * 1.7, p.z + p.vz * 1.7], 14); if (c) { const sd = (c.q[0] - p.x) * PB.r[0] + (c.q[2] - p.z) * PB.r[2]; I.x = sd > 0 ? -1 : 1; I.ab = false; I.brk = true; if (tb.mode === 'in') { tb.mode = 'out'; tb.t = 0; tb.side = sd > 0 ? -1 : 1; } } }
+  if (state.hud.inc.length) { const m = state.missiles.find(m => m.id === state.hud.inc[0]); if (m && dist3(m, p) < 340) { I.flr = (state.t * 10 | 0) % 2 === 0; I.x = tb.side; } }
+  if (p.y < 110) I.y = 1; if (p.y > Y_MAX - 40) I.y = -0.5;
+  if (noise && noise.delay) { nzQ.push(I); return nzQ.length > noise.delay ? nzQ.shift() : { x: 0, y: 0, gun: false, msl: false, ab: false, flr: false, brk: false }; }
+  return I;
+}
 function botInput(dt) {
   const p = state.p, I = { x: 0, y: 0, gun: false, msl: false, ab: false, flr: false, brk: false };
   if (!p.alive) return I;
+  if (BOSS) return titanBot(I, dt);
   let T = null, best = 1e9;
   for (const f of state.foes) { if (f.dead) continue; const dd = dist3(f, p); const d = dd + angTo(PB.f, f.x - p.x, f.y - p.y, f.z - p.z) * 150 + (f.opt ? 300 : 0) + (f.type === 'destroyer' ? 150 : 0) - (f.ai === 'attack' && dd < 400 ? 350 : 0); if (d < best) { best = d; T = f; } }
   let tx = 0, ty = 220, tz = 0;
@@ -723,6 +831,7 @@ function ownProject(w, h) {
 /* 畫面外目標箭頭用：目標在相機座標的方向 */
 function camDir(x, y, z) { const p = state.p, dx = x - p.x, dy = y - p.y, dz = z - p.z; return [dx * PB.r[0] + dy * PB.r[1] + dz * PB.r[2], dx * PB.u[0] + dy * PB.u[1] + dz * PB.u[2], dx * PB.f[0] + dy * PB.f[1] + dz * PB.f[2]]; }
 const G1 = '#5dff9a', G2 = 'rgba(150,240,185,.9)', RED = '#ff4a3d';
+let 上幀 = [];
 function hud(c, w, h, project, o = {}) {
   const p = state.p, H = state.hud, t = state.t, blink = (t * 4 | 0) % 2;
   project = project || ownProject(w, h);
@@ -750,7 +859,7 @@ function hud(c, w, h, project, o = {}) {
     const y = (pd - a) * DEG * f, L = a === 0 ? w * 0.3 : m * 0.09, gap = m * 0.06;
     c.strokeStyle = a === 0 ? G1 : G2; c.setLineDash(a < 0 ? [6, 5] : []);
     c.beginPath(); c.moveTo(-gap - L, y); c.lineTo(-gap, y); c.moveTo(gap, y); c.lineTo(gap + L, y); c.stroke();
-    if (a !== 0) { c.beginPath(); c.moveTo(-gap - L, y); c.lineTo(-gap - L, y + (a > 0 ? 6 : -6)); c.moveTo(gap + L, y); c.lineTo(gap + L, y + (a > 0 ? 6 : -6)); c.stroke(); c.fillStyle = G2; T(String(Math.abs(a)), gap + L + 4, y); }
+    if (a !== 0) { c.beginPath(); c.moveTo(-gap - L, y); c.lineTo(-gap - L, y + (a > 0 ? 6 : -6)); c.moveTo(gap + L, y); c.lineTo(gap + L, y + (a > 0 ? 6 : -6)); c.stroke(); const X = gap + L + 4 + sm * 0.6, qx = cx + X * Math.cos(p.roll) - y * Math.sin(p.roll), qy = cy + X * Math.sin(p.roll) + y * Math.cos(p.roll); if (!上幀.some(u => qx > u[0] - sm && qx < u[2] + sm && qy > u[1] - sm * 0.8 && qy < u[3] + sm * 0.8)) { c.fillStyle = G2; T(String(Math.abs(a)), gap + L + 4, y); } /* 刻度數字不壓到面板、警告、標籤（用上一幀的位置） */ }
   }
   c.setLineDash([]); c.restore();
   /* 準心（機砲十字）與機頭 */
@@ -774,15 +883,17 @@ function hud(c, w, h, project, o = {}) {
   T(p.burner ? '後燃 A/B' : p.brake ? '減速 BRK' : '巡航 CRZ', bx, by + bh + sm * 1.1); c.fillStyle = p.g > 7 ? RED : G1;
   T('G ' + p.g.toFixed(1), bx, by + bh + sm * 2.4); c.fillStyle = G1;
   /* 目標方框＋距離；鎖定中變菱形 */
-  let tgtOn = null; const labels = [];
+  let tgtOn = null; const labels = []; let 近部 = 0; if (BOSS) { let b = 1e9; for (const e of state.foes) if (e.type === 'part' && !e.dead) { const d = dist3(e, p) + (e.露出 ? 0 : 600); if (d < b) { b = d; 近部 = e.id; } } if (!state.end) 危險標示(c, w, h, project, f, m, fs, lw, T, blink, labels, o.avoid || []); }
   for (const e of state.foes) {
-    if (e.dead) continue;
-    const s = project(e.x, e.y, e.z); const d = dist3(e, p);
+    if (e.dead || e.type === 'titan') continue;
+    const s = project(e.x, e.y, e.z); const d = dist3(e, p), 遮 = e.type === 'part' && !e.露出;
     const on = s[2] && s[0] > -20 && s[0] < w + 20 && s[1] > -20 && s[1] < h + 20;
-    if (!on) { arrow(c, e, w, h, e.id === H.tgt ? G1 : G2, fs); continue; }
+    if (!on) { if (e.type === 'part' && e.id !== 近部) continue; arrow(c, e, w, h, e.id === H.tgt ? G1 : G2, fs); continue; }
     if (e.id === H.tgt) tgtOn = s;
     const L = state.lock, lk = L.id === e.id ? L.k : 0, sz = clamp(f * e.r * 2.2 / Math.max(d, 1), m * 0.022, m * 0.055); /* 近距離方框設上限 */
     c.strokeStyle = lk >= 1 ? RED : e.id === H.tgt ? G1 : G2; c.lineWidth = e.id === H.tgt ? lw * 1.4 : lw;
+    if (遮) { c.strokeStyle = 'rgba(255,190,110,.8)'; c.setLineDash([4, 4]); c.strokeRect(s[0] - sz, s[1] - sz, sz * 2, sz * 2); c.setLineDash([]); c.lineWidth = lw; continue; } /* 背對玩家的部位：虛線框，要繞過去 */
+    if (e.type === 'part') { const q = clamp(e.hp / e.maxHp, 0, 1); c.fillStyle = 'rgba(0,12,5,.7)'; c.fillRect(s[0] - sz, s[1] + sz + 3, sz * 2, 4); c.fillStyle = q > 0.4 ? '#ffb13d' : RED; c.fillRect(s[0] - sz, s[1] + sz + 3, sz * 2 * q, 4); }
     c.save(); c.translate(s[0], s[1]);
     let ex = sz; /* 方框外緣（菱形取對角線） */
     if (lk > 0) { c.rotate(lk * Math.PI / 4); const z = Math.min(sz * (1.5 - lk * 0.4), m * 0.065); c.strokeRect(-z, -z, z * 2, z * 2); ex = z * (1 + 0.42 * Math.sin(lk * Math.PI / 2)); }
@@ -811,7 +922,9 @@ function hud(c, w, h, project, o = {}) {
       if (TER.kind === '峽谷') { for (const sd of [-1, 1]) { let st0 = false; for (let z = Math.min(2300, p.z + 1100); z > Math.max(谷口, p.z - 1150); z -= 60) { const q = toR(中線(z) + sd * 半寬, z); st0 ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); st0 = true; } } const q = toR(盆地.x, 盆地.z); c.moveTo(q[0] + 盆地.r * RS, q[1]); c.arc(q[0], q[1], 盆地.r * RS, 0, TAU); }
       else for (const o of TER.inst) { const q = toR(o.x, o.z), r = o.sx * 0.28 * RS; c.moveTo(q[0] + r, q[1]); c.arc(q[0], q[1], r, 0, TAU); }
       c.stroke(); }
-    for (const e of state.foes) { if (e.dead) continue; const q = toR(e.x, e.z); c.fillStyle = e.id === H.tgt ? '#ffd25a' : RED; const s = e.boss ? 4 : 敵[e.type].sea ? 3 : 2.4; if (敵[e.type].sea) c.fillRect(q[0] - s, q[1] - s, s * 2, s * 2); else { c.beginPath(); c.arc(q[0], q[1], s, 0, TAU); c.fill(); } }
+    if (BOSS) { const g = state.巨人, q = toR(g.x, g.z), n = toR(g.x - Math.sin(g.yaw) * 260, g.z - Math.cos(g.yaw) * 260); c.strokeStyle = '#ff9a3d'; c.lineWidth = lw * 1.6; c.beginPath(); c.arc(q[0], q[1], Math.max(4, 150 * RS), 0, TAU); c.moveTo(q[0], q[1]); c.lineTo(n[0], n[1]); c.stroke(); c.lineWidth = lw; } /* 巨人：圓圈＋面向 */
+    if (H.emp > 0) { c.fillStyle = 'rgba(160,200,255,.35)'; for (let i = 0; i < 40; i++) { const a = (i * 7.3 + (t * 20 | 0) * 1.7) % TAU, r = rr0 * ((i * 0.37 + t * 3) % 1); c.fillRect(rx + Math.cos(a) * r, ry + Math.sin(a) * r, 5, 2); } }
+    else for (const e of state.foes) { if (e.dead || e.type === 'titan') continue; const q = toR(e.x, e.z); c.fillStyle = e.id === H.tgt ? '#ffd25a' : RED; const s = e.boss ? 4 : 敵[e.type].sea ? 3 : 2.4; if (敵[e.type].sea) c.fillRect(q[0] - s, q[1] - s, s * 2, s * 2); else { c.beginPath(); c.arc(q[0], q[1], s, 0, TAU); c.fill(); } }
     for (const mm of state.missiles) if (!mm.own) { const q = toR(mm.x, mm.z); c.fillStyle = blink ? RED : '#fff'; c.fillRect(q[0] - 1.5, q[1] - 1.5, 3, 3); }
     c.restore(); }
   /* 武器、機體（右上） */
@@ -823,33 +936,63 @@ function hud(c, w, h, project, o = {}) {
   /* 目標與無線電（航向帶下方置中） */
   font(sm); c.textAlign = 'center'; c.fillStyle = G2; let ry2 = ty0 + fs * 2.9, mw = Math.max(120, w - 2 * (rr0 * 2 + 24)); /* 不壓到雷達與武器欄 */
   if (w < 600) { ry2 = Math.max(ry2, yy + sm * 0.2, ry + rr0 + sm); mw = w - 24; } /* 窄螢幕：任務列與無線電排到雷達、武器欄下方，用整個寬度 */
+  const 短 = BOSS && h < 480; if (BOSS) ry2 = 首領條(c, cx, ry2 - sm * 0.6, Math.min(mw, 短 ? 300 : 440), sm, T, panel, 短) + sm * 0.75;
   const tl = 任務表[state.task].限時 - state.t, tm = Math.max(0, Math.ceil(tl));
   const back = (txt, y) => { const tw3 = Math.min(mw, c.measureText(txt).width) + 12; panel(cx - tw3 / 2, y - sm * 0.68, tw3, sm * 1.36); };
   back(H.obj + '　00:00', ry2);
   T(H.obj + '　' + String(Math.floor(tm / 60)).padStart(2, '0') + ':' + String(tm % 60).padStart(2, '0'), cx, ry2, mw); ry2 += sm * 1.4;
-  for (const r of H.radio) { const a = clamp(1 - (t - r.t - 4) / 1.5, 0, 1); if (a <= 0) continue; c.globalAlpha = a; back('▸ ' + r.text, ry2); c.fillStyle = r.warn ? RED : G1; T('▸ ' + r.text, cx, ry2, mw); ry2 += sm * 1.3; }
+  let 句 = 0; for (const r of H.radio) { if (短 && 句++ >= 1) break; const a = clamp(1 - (t - r.t - 4) / 1.5, 0, 1); if (a <= 0) continue; c.globalAlpha = a; back('▸ ' + r.text, ry2); c.fillStyle = r.warn ? RED : G1; T('▸ ' + r.text, cx, ry2, mw); ry2 += sm * 1.3; }
   c.globalAlpha = 1;
+  /* 警告（準心下方）：先算好文字和位置，標籤要避開 */
+  const 警 = []; { const Y = '#ffd25a', B1 = blink ? RED : Y, add = (t2, col) => 警.push([t2, col]);
+    if (H.warn.msl) add('MISSILE  飛彈來襲', blink ? RED : 'rgba(0,0,0,0)');
+    if (BOSS && !state.end) { const g = state.巨人, near = Math.hypot(p.x - g.x, p.z - g.z) < 480, 瞄 = g.部位.some(q => q.瞄 > 0);
+      const W = H.emp > 0 ? ['EMP  鎖定失效 ' + H.emp.toFixed(1), 1] : g.光束 ? ['BEAM  主砲發射，橫移躲開', 1] : g.動作 === 'beam' && g.動作t < 2.7 ? ['BEAM  主砲蓄力 ' + Math.round(g.蓄力 * 100) + '%', 1] : g.動作 === 'sweep' && g.動作t < 2.6 && near ? ['ARM  手臂橫掃，拉開距離', 1] : p.y < 190 && (g.動作 === 'stomp' || state.危險.some(q => q.k === 'shock' && !q.hit)) ? ['SHOCK  衝擊波，拉高', 1] : 瞄 ? ['GUN  前臂砲瞄準，側轉', 1] : g.動作 === 'kneel' ? ['巨人跪下，快攻擊', 0] : g.核心開 > 0.5 && g.階段 === 2 ? ['CORE OPEN  核心開啟，快打', 0] : null;
+      if (W) add(W[0], W[1] ? B1 : G1); }
+    if (H.warn.ter && p.alive) add('TERRAIN  前方山壁', B1); if (H.warn.rad) add('RADAR  高過山壁，降低高度', B1); if (H.warn.low && p.alive) add('PULL UP  拉起', B1);
+    if (H.warn.out) add(H.warn.out >= 1 ? 'RTB  返回戰區（自動轉向）' : '接近戰區邊界', H.warn.out >= 1 ? RED : Y); if (H.warn.high) add('ALT  高度上限', Y); }
+  const wy0 = cy + m * 0.13; if (警.length) { font(fs * 1.15, true); const ww = Math.min(w - 24, Math.max(...警.map(q => c.measureText(q[0]).width))) + 12; pans.push([cx - ww / 2, wy0 - fs * 0.8, cx + ww / 2, wy0 + fs * 1.5 * (警.length - 1) + fs * 0.8]); }
+  上幀 = pans.slice();
   /* 目標標籤：放在方框外側；避開其他方框、已放標籤與 HUD 底板（右→左→下→上），都不行就只留方框；主目標四個位置都不行時用第一個 */
   { font(sm); labels.sort((a, b) => a.pri - b.pri || a.d - b.d); const used = labels.map(L => [L.s[0] - L.ex, L.s[1] - L.ex, L.s[0] + L.ex, L.s[1] + L.ex]).concat(pans, [[rx - rr0, ry - rr0, rx + rr0, ry + rr0]], o.avoid || []), /* L21：觸控鈕與搖桿也要避開 */ lh = sm * 1.15;
     const sx0 = (o.left || 0) + 4, sx1 = w - (o.right || 0) - 4, sy0 = top, sy1 = h - 4; /* L15：標籤整塊要在安全區內 */
     const hit = (r, skip) => r[0] < sx0 || r[2] > sx1 || r[1] < sy0 || r[3] > sy1 || used.some((u, i) => i !== skip && r[0] < u[2] && r[2] > u[0] && r[1] < u[3] && r[3] > u[1]);
     const p0ok = ([a, b], w0, h0) => !(o.avoid || []).some(u => a < u[2] && a + w0 > u[0] && b < u[3] && b + h0 > u[1]);
     labels.forEach((L, i) => {
-      const lines = [L.d >= 1000 ? (L.d * 0.006).toFixed(1) + 'km' : Math.round(L.d * 6) + 'm']; if (L.pri < 2) lines.push(敵[L.e.type].英); if (L.lk >= 1 && blink) lines.push('LOCK');
+      const lines = L.txt ? [L.txt] : [L.d >= 1000 ? (L.d * 0.006).toFixed(1) + 'km' : Math.round(L.d * 6) + 'm']; if (L.pri < 2 && !L.txt) lines.push(L.e.type === 'part' ? L.e.名 : 敵[L.e.type].英); if (L.lk >= 1 && blink) lines.push('LOCK');
       const tw2 = Math.max(...lines.map(x => c.measureText(x).width)), th = lines.length * lh, [x, y] = L.s, g = L.ex + 4;
       const opts = [[x + g, y - th / 2], [x - g - tw2, y - th / 2], [x - tw2 / 2, y + g], [x - tw2 / 2, y - g - th]];
-      let pick = opts.find(([lx, ly]) => !hit([lx, ly, lx + tw2, ly + th], i)); if (!pick && L.pri === 0) pick = [clamp(opts[0][0], sx0, sx1 - tw2), clamp(opts[0][1], sy0, sy1 - th)]; /* 主目標一定顯示，但夾回安全區 */ if (pick && L.pri === 0 && !p0ok(pick, tw2, th)) { const u = (o.avoid || []).filter(a => pick[0] < a[2] && pick[0] + tw2 > a[0]), ys = u.flatMap(a => [a[1] - th - 2, a[3] + 2]).filter(v => v >= sy0 && v + th <= sy1 && p0ok([pick[0], v], tw2, th)).sort((a, b) => Math.abs(a - y) - Math.abs(b - y)); pick = ys.length ? [pick[0], ys[0]] : null; } /* 修正3 L21：主目標也不能壓到操作鈕，貼到按鈕外側；沒地方就只留方框 */ if (!pick) return; const [lx, ly] = pick; used.push([lx, ly, lx + tw2, ly + th]); c.fillStyle = L.col; c.textAlign = 'left'; lines.forEach((t2, k) => T(t2, lx, ly + lh * (k + 0.5)));
+      let pick = opts.find(([lx, ly]) => !hit([lx, ly, lx + tw2, ly + th], i)); if (!pick && L.pri === 0 && BOSS) for (const k of [1, 2, 3, 4]) { for (const sy of [1, -1]) for (const b of [opts[0], opts[1]]) if (!pick && !hit([b[0], b[1] + sy * k * th, b[0] + tw2, b[1] + sy * k * th + th], i)) pick = [b[0], b[1] + sy * k * th]; } /* 巨人關：上下再找空位，真的沒有就只留方框，不壓警告和首領條 */ if (!pick && L.pri === 0 && !BOSS) pick = [clamp(opts[0][0], sx0, sx1 - tw2), clamp(opts[0][1], sy0, sy1 - th)]; /* 主目標一定顯示，但夾回安全區 */ if (pick && L.pri === 0 && !p0ok(pick, tw2, th)) { const u = (o.avoid || []).filter(a => pick[0] < a[2] && pick[0] + tw2 > a[0]), ys = u.flatMap(a => [a[1] - th - 2, a[3] + 2]).filter(v => v >= sy0 && v + th <= sy1 && p0ok([pick[0], v], tw2, th)).sort((a, b) => Math.abs(a - y) - Math.abs(b - y)); pick = ys.length ? [pick[0], ys[0]] : null; } /* 修正3 L21：主目標也不能壓到操作鈕，貼到按鈕外側；沒地方就只留方框 */ if (!pick) return; const [lx, ly] = pick; used.push([lx, ly, lx + tw2, ly + th]); 上幀.push([lx, ly, lx + tw2, ly + th]); c.fillStyle = L.col; c.textAlign = 'left'; lines.forEach((t2, k) => T(t2, lx, ly + lh * (k + 0.5)));
     });
     c.fillStyle = G1; }
-  /* 警告（準心下方） */
-  font(fs * 1.15, true); c.textAlign = 'center'; let wy = cy + m * 0.13;
-  if (H.warn.msl && blink) { c.fillStyle = RED; T('MISSILE  飛彈來襲', cx, wy); } if (H.warn.msl) wy += fs * 1.5;
-  if (H.warn.ter && p.alive) { c.fillStyle = blink ? RED : '#ffd25a'; T('TERRAIN  前方山壁', cx, wy); wy += fs * 1.5; }
-  if (H.warn.rad) { c.fillStyle = blink ? RED : '#ffd25a'; T('RADAR  高過山壁，降低高度', cx, wy); wy += fs * 1.5; }
-  if (H.warn.low && p.alive) { c.fillStyle = blink ? RED : '#ffd25a'; T('PULL UP  拉起', cx, wy); wy += fs * 1.5; }
-  if (H.warn.out) { c.fillStyle = H.warn.out >= 1 ? RED : '#ffd25a'; T(H.warn.out >= 1 ? 'RTB  返回戰區（自動轉向）' : '接近戰區邊界', cx, wy); wy += fs * 1.5; }
-  if (H.warn.high) { c.fillStyle = '#ffd25a'; T('ALT  高度上限', cx, wy); }
+  font(fs * 1.15, true); c.textAlign = 'center'; 警.forEach((q, i) => { c.fillStyle = q[1]; T(q[0], cx, wy0 + i * fs * 1.5, w - 24); });
   if (state.end) { font(fs * 1.6, true); c.fillStyle = state.end.win ? G1 : RED; T(state.end.win ? 'MISSION COMPLETE' : state.end.why === '時間到' ? 'MISSION FAILED' : 'SHOT DOWN', cx, cy - m * 0.16); }
+  c.restore();
+}
+/* 第六批：首領血條＋九個部位小圖示；回傳底部 y */
+const 部位字 = { podL: '肩', podR: '肩', gunL: '臂', gunR: '臂', kneeL: '膝', kneeR: '膝', reactor: '背', head: '頭', core: '核' };
+function 首領條(c, cx, y, bw, sm, T, panel, 短) {
+  const g = state.巨人, b = BOSS.body, k = clamp(b.hp / b.maxHp, 0, 1), n = g.部位.length, hb = Math.max(7, sm * 0.5), ic = sm * 1.3, iw = Math.min(bw / n, ic * 1.7), x0 = cx - bw / 2, top = y;
+  panel(x0 - 6, top - 2, bw + 12, 短 ? hb + ic + 8 : hb + ic + sm * 1.3 + 10); c.save();
+  if (!短) { c.textAlign = 'left'; c.fillStyle = '#ffb13d'; T('巨人 TITAN', x0, y + sm * 0.65); c.textAlign = 'right'; T(巨階段[g.階段].名 + '／3　' + Math.ceil(k * 100) + '%', x0 + bw, y + sm * 0.65); y += sm * 1.35; }
+  c.shadowBlur = 0; c.fillStyle = 'rgba(60,10,6,.85)'; c.fillRect(x0, y + 2, bw, hb); c.fillStyle = k > 0.5 ? '#ff8a2d' : RED; c.fillRect(x0, y + 2, bw * k, hb); c.strokeStyle = '#ffd9a8'; c.lineWidth = 1; c.strokeRect(x0, y + 2, bw, hb); y += hb + 5;
+  c.textAlign = 'center';
+  g.部位.forEach((q, i) => { const P = 巨部位[i], x = cx + (i - (n - 1) / 2) * iw, on = q.活 && !q.毀, r = ic * 0.5;
+    c.fillStyle = q.毀 ? 'rgba(70,20,14,.9)' : 'rgba(0,16,8,.85)'; c.fillRect(x - r, y, r * 2, r * 2); if (on) { c.fillStyle = 'rgba(255,150,50,.75)'; const v = clamp(q.hp / q.maxHp, 0, 1); c.fillRect(x - r, y + r * 2 * (1 - v), r * 2, r * 2 * v); }
+    c.strokeStyle = on ? (q.露出 ? G1 : '#ffb13d') : 'rgba(150,170,160,.5)'; c.lineWidth = on ? 1.6 : 1; c.strokeRect(x - r, y, r * 2, r * 2);
+    c.fillStyle = q.毀 ? '#a0584c' : on ? '#fff' : 'rgba(190,210,200,.65)'; T(部位字[P.k], x, y + r); if (q.毀) { c.strokeStyle = RED; c.lineWidth = 2; c.beginPath(); c.moveTo(x - r, y + r * 2); c.lineTo(x + r, y); c.stroke(); } });
+  c.restore(); return y + ic + 2;
+}
+/* 第六批：紅圈（防空爆震）、巨石、光束蓄力、核心開啟的畫面標示 */
+function 危險標示(c, w, h, project, f, m, fs, lw, T, blink, labels, avoid) {
+  const p = state.p, g = state.巨人; c.save();
+  for (const q of state.危險) {
+    if (q.k === 'shock') { if (p.y > 260) continue; /* 貼地衝擊環：低空時畫出來（簡易畫面也看得到） */ c.strokeStyle = 'rgba(255,170,80,.85)'; c.lineWidth = lw * 1.6; c.beginPath(); let on = false; for (let i = 0; i <= 40; i++) { const a = i / 40 * TAU, s = project(q.x + Math.cos(a) * q.r, 4, q.z + Math.sin(a) * q.r); if (!s[2] || Math.abs(s[0]) > w * 3 || Math.abs(s[1]) > h * 3) { on = false; continue; } on ? c.lineTo(s[0], s[1]) : c.moveTo(s[0], s[1]); on = true; } c.stroke(); continue; }
+    const s = project(q.x, q.y, q.z), d = Math.max(1, dist3(q, p)), on = s[2] && s[0] > -60 && s[0] < w + 60 && s[1] > -60 && s[1] < h + 60;
+    if (q.k === 'flak') { if (!on) continue; if (avoid.some(u => s[0] > u[0] && s[0] < u[2] && s[1] > u[1] && s[1] < u[3])) arrow(c, q, w, h, RED, fs); /* 紅圈被按鈕蓋住：補方向箭頭 */ const r = clamp(f * q.r / d, 9, m * 0.42), k = clamp(q.t / q.T, 0, 1); c.strokeStyle = RED; c.lineWidth = lw * 1.8; c.fillStyle = 'rgba(255,50,35,' + (0.05 + 0.13 * k).toFixed(2) + ')'; c.beginPath(); c.arc(s[0], s[1], r, 0, TAU); c.fill(); c.stroke(); c.lineWidth = lw; c.beginPath(); c.arc(s[0], s[1], Math.max(2, r * (1 - k)), 0, TAU); c.stroke(); } /* 內圈縮到中心就爆炸 */
+    else if (q.k === 'rock') { if (!on) { if (d < 500) arrow(c, q, w, h, '#ff9a3d', fs, true); continue; } const r = clamp(f * q.r / d, 10, m * 0.3); c.strokeStyle = '#ff9a3d'; c.lineWidth = lw * 1.8; c.beginPath(); c.moveTo(s[0], s[1] - r * 1.3); c.lineTo(s[0] + r * 1.2, s[1] + r * 0.8); c.lineTo(s[0] - r * 1.2, s[1] + r * 0.8); c.closePath(); c.stroke(); if (d > 60) labels.push({ txt: '巨石 ' + Math.round(d * 6) + 'm', s, ex: r * 1.3, d, lk: 0, col: '#ff9a3d', pri: 1 }); }
+  }
+  if (g.動作 === 'beam' && !g.光束 && g.蓄力 > 0 && g.動作t < 2.7) { const s = project(...g.核心); if (s[2]) { const r = clamp(f * 50 / Math.max(1, Math.hypot(g.核心[0] - p.x, g.核心[1] - p.y, g.核心[2] - p.z)), 16, m * 0.2); c.strokeStyle = RED; c.lineWidth = lw * 2.4; c.beginPath(); c.arc(s[0], s[1], r, -Math.PI / 2, -Math.PI / 2 + TAU * g.蓄力); c.stroke(); } }
   c.restore();
 }
 /* 畫面外目標／來襲飛彈的方向箭頭（沿準心外圍的橢圓） */
@@ -859,7 +1002,7 @@ function arrow(c, e, w, h, col, fs, big) {
   c.save(); c.translate(x, y); c.rotate(a); c.fillStyle = col; c.strokeStyle = col; c.beginPath(); c.moveTo(s, 0); c.lineTo(-s * 0.6, -s * 0.6); c.lineTo(-s * 0.3, 0); c.lineTo(-s * 0.6, s * 0.6); c.closePath(); big ? c.fill() : c.stroke(); c.restore();
 }
 /* 沒有 3D 座艙畫面時的備用背景：天空、海面、地平線，敵機用小點（載入失敗的備用圖形） */
-const SKY = [['#4f86b8', '#bcd7e6', '#2f6487'], ['#6b4a6e', '#f0a060', '#5a3a40'], ['#0b1420', '#25364a', '#081018'], ['#3a6ea8', '#f0d9b0', '#5a6a58'], ['#1e4a78', '#e4eff6', '#2c4a5e']];
+const SKY = [['#4f86b8', '#bcd7e6', '#2f6487'], ['#6b4a6e', '#f0a060', '#5a3a40'], ['#0b1420', '#25364a', '#081018'], ['#3a6ea8', '#f0d9b0', '#5a6a58'], ['#1e4a78', '#e4eff6', '#2c4a5e'], ['#4f86b8', '#d6e4ea', '#66764a']];
 function drawFallback(c, w, h) {
   if (TER) { TER = null; state.地形 = null; state.items = []; state.hud.way = null; state.hud.warn.ter = state.hud.warn.rad = 0; radio('簡易畫面：沒有山壁與補給'); } /* 簡易畫面畫不出山壁：關掉碰撞，不會撞到看不見的牆 */
   const p = state.p, f = (h / 2) / Math.tan(p.fov * DEG / 2), [s0, s1, sea] = SKY[state.scene] || SKY[0];
@@ -868,7 +1011,13 @@ function drawFallback(c, w, h) {
   const g = c.createLinearGradient(0, y - R, 0, y); g.addColorStop(0, s0); g.addColorStop(1, s1); c.fillStyle = g; c.fillRect(-R, y - R, R * 2, R);
   c.restore();
   const pr = ownProject(w, h);
-  for (const e of state.foes) { const s = pr(e.x, e.y, e.z); if (!s[2]) continue; const r = clamp(f * e.r / Math.max(1, dist3(e, p)), 1.5, 40); c.fillStyle = e.dead ? '#ff8030' : e.hit > 0 ? '#fff' : '#30363c'; c.beginPath(); c.arc(s[0], s[1], r, 0, TAU); c.fill(); }
+  if (BOSS) { /* 巨人輪廓：用碰撞膠囊畫粗線（從遠到近） */
+    const L = 世界膠囊(state.巨人).map(C => { const pts = []; for (let i = 0; i <= 8; i++) { const k = i / 8, x = C.a[0] + (C.b[0] - C.a[0]) * k, y2 = C.a[1] + (C.b[1] - C.a[1]) * k, z = C.a[2] + (C.b[2] - C.a[2]) * k, s = pr(x, y2, z), d = (x - p.x) * PB.f[0] + (y2 - p.y) * PB.f[1] + (z - p.z) * PB.f[2]; if (d > 5) pts.push([s[0], s[1], Math.min(R, f * C.r / d), d]); } return { pts, d: pts.length ? pts[0][3] : 0 }; }).sort((a, b) => b.d - a.d);
+    for (const q of L) { c.fillStyle = q.d > 700 ? '#56616b' : '#3e474f'; for (const s of q.pts) { c.beginPath(); c.arc(s[0], s[1], s[2], 0, TAU); c.fill(); } }
+    for (const q of state.危險) { if (q.k !== 'rock') continue; const s = pr(q.x, q.y, q.z); if (s[2]) { c.fillStyle = '#6a5a48'; c.beginPath(); c.arc(s[0], s[1], clamp(f * q.r / Math.max(1, dist3(q, p)), 2, 90), 0, TAU); c.fill(); } }
+    const B = state.巨人.光束; if (B) { c.strokeStyle = '#ffe2a0'; let a = null; for (let i = 0; i <= 40; i++) { const k = B.len * i / 40, x = B.x + B.dx * k, y2 = B.y + B.dy * k, z = B.z + B.dz * k, s = pr(x, y2, z); if (s[2] && a) { c.lineWidth = clamp(2 * f * B.r / Math.max(8, Math.hypot(x - p.x, y2 - p.y, z - p.z)), 2, 80); c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(s[0], s[1]); c.stroke(); } a = s[2] ? s : null; } }
+  }
+  for (const e of state.foes) { if (e.type === 'titan') continue; const s = pr(e.x, e.y, e.z); if (!s[2]) continue; const r = clamp(f * e.r / Math.max(1, dist3(e, p)), 1.5, 40); c.fillStyle = e.dead || e.type === 'part' ? '#ff8030' : e.hit > 0 ? '#fff' : '#30363c'; c.beginPath(); c.arc(s[0], s[1], r, 0, TAU); c.fill(); }
   for (const s of state.shots) { const a = pr(s.x, s.y, s.z); if (!a[2]) continue; c.fillStyle = s.own ? '#ffe9a0' : '#ff6a50'; c.fillRect(a[0] - 1.5, a[1] - 1.5, 3, 3); }
   for (const m of state.missiles) { const a = pr(m.x, m.y, m.z); if (!a[2]) continue; c.fillStyle = '#fff'; c.fillRect(a[0] - 2, a[1] - 2, 4, 4); }
   for (const fl of state.flares) { const a = pr(fl.x, fl.y, fl.z); if (!a[2]) continue; c.fillStyle = '#ffd080'; c.fillRect(a[0] - 2, a[1] - 2, 4, 4); }

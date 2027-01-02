@@ -4,6 +4,8 @@
    世界座標：X 右、Y 上、Z 南；海面 Y=0；機頭航向 0＝朝 -Z；1 單位＝1 個現有模型單位（戰機長約 3.2）。
    所有看得到的物件與特效都用 Tripo 模型（雲與煙用 Tripo 雲模型算出的雲圖集）；程式只負責移動、縮放、旋轉、透明度、發光、天空底色與霧、海面起伏、畫面邊緣光影。 */
 
+import { H as 巨高, 歸屬, 部位表 as 巨部位, 關節號 as 巨節, 世界膠囊, 膠囊, 蒙皮 as 巨點 } from './座艙巨人.js?v=20270102123155'; /* 第六批：巨人的關節矩陣與部位（和碰撞同一份） */
+
 let SH = null, THREE = null, R = null, built = false, active = false, ok = false;
 let scene, cam, ckScene, ckCam, UC, UK, sky, sea, overlay, hemi, sun, hemi2, sun2, flashLight;
 const B = {}, S = {}, own = []; /* own：這裡新建、離開時要釋放的材質與幾何 */
@@ -23,13 +25,15 @@ const FOE = { /* 看圖修正：飛機視覺放大（戰機 ×1.8、Tu95 2.2）�
 const FOE_BATCH = { 無人機: 8, Su35: 8, Su57: 6, Tu95: 6, 驅逐艦: 4, 首領: 4, 空天戰機: 2 };
 /* 第五批：駕駛艙專用的 Tripo 模型，進任務前才載入（不拖慢標題）。rotY 把模型正面轉到 +Z；fit：unit＝高度 1、base＝底部貼 0；box＝三邊各縮成 1（山壁、石拱照碰撞尺寸拉伸） */
 const EXTRA = {
+  巨型機器人: { rotY: -Math.PI / 2, fit: 'unit', cap: 1, skin: 1 }, /* 第六批：高＝1、腳底 0、正面 +Z，和 座艙巨人.js 的模型座標一致 */
+  城鎮: { rotY: 0, fit: 'tile', cap: 5, town: 1, opt: 1 }, 城鎮遠: { rotY: 0, fit: 'tile', cap: 9, town: 1, opt: 1 }, 廢墟街區: { rotY: 0, fit: 'tile', cap: 3, town: 1, opt: 1 }, 廢墟街區遠: { rotY: 0, fit: 'tile', cap: 9, town: 1, opt: 1 },
   步行機甲: { rotY: -Math.PI / 2, fit: 'unit', cap: 3 }, 飛行機甲: { rotY: -Math.PI / 2, fit: 'mid', cap: 2 },
   山壁: { rotY: 0, fit: 'box', cap: 16, land: 1 }, 山壁遠: { rotY: 0, fit: 'box', cap: 90, land: 1 }, 岩山遠: { rotY: 0, fit: 'box', cap: 40, land: 1 }, 雪峰遠: { rotY: 0, fit: 'box', cap: 44, land: 1 }, 石拱: { rotY: 0, fit: 'box', cap: 6, land: 1 }
 };
-const 任務模型 = t => t === 3 ? Object.keys(EXTRA).filter(k => k !== '雪峰遠') : t === 4 ? ['雪峰遠'] : t === 0 ? ['飛行機甲'] : [];
+const 任務模型 = t => t === 3 ? ['步行機甲', '飛行機甲', '山壁', '山壁遠', '岩山遠', '石拱'] : t === 4 ? ['雪峰遠'] : t === 0 ? ['巨型機器人', '城鎮', '城鎮遠', '廢墟街區', '廢墟街區遠'] : [];
 /* 座艙模型（總監用 Tripo 生成，到位後放 模型/座艙.glb）。沒有檔案時改用目前座機模型，鏡頭放在座艙罩正上方看機鼻。
    rotY：模型機頭原始方向轉成 -Z 要轉的角度；width：正規化寬度；eye：眼睛位置（盒子比例 0～1，x 左→右、y 下→上、z 前→後） */
-const COCKPIT = { file: '模型/座艙.glb?v=20270102091544', rotY: -Math.PI / 2, width: 1.0, eye: [0.5, 0.82, 1.05], eyeP: [0.5, 0.885, 1.28], maxTris: 30000 }; /* eyeP：直向（寬高比 ≤0.6）的眼睛，往後、往上移讓 HUD 支架變窄、儀表板下沉；寬高比 0.6～1 之間線性過渡 */ /* 實測：座艙.glb 儀表板面向 +X（飛行員在 +X 側往 -X 看），轉 -90° 讓視線朝 -Z */
+const COCKPIT = { file: '模型/座艙.glb?v=20270102123155', rotY: -Math.PI / 2, width: 1.0, eye: [0.5, 0.82, 1.05], eyeP: [0.5, 0.885, 1.28], maxTris: 30000 }; /* eyeP：直向（寬高比 ≤0.6）的眼睛，往後、往上移讓 HUD 支架變窄、儀表板下沉；寬高比 0.6～1 之間線性過渡 */ /* 實測：座艙.glb 儀表板面向 +X（飛行員在 +X 側往 -X 看），轉 -90° 讓視線朝 -Z */
 const HUD_FX = false; /* true＝畫面也畫高 G／紅閃／裂痕（甲房 HUD 已畫，預設關） */
 /* 座艙三個黑螢幕的位置（座艙.glb 轉向後的模型座標：左上、右上、左下；由預覽頁點選量得） */
 const SCREENS = [[[-0.2875, 0.0695, -0.0399], [-0.1426, 0.0718, -0.0395], [-0.3118, -0.0312, -0.0355]],
@@ -43,8 +47,10 @@ const SCN = [
   { fogN: 300, fogF: 6000, deck: 0.38, deckY: 110, cuY: [160, 380], tower: 1.0, rain: 0 },
   { fogN: 160, fogF: 3600, deck: 0.62, deckY: 120, cuY: [150, 360], tower: 1.0, rain: 1 },
   { fogN: 260, fogF: 3000, deck: 0, deckY: 0, cuY: [440, 640], tower: 0.5, rain: 0, sea: 0x4f6652 }, /* 峽谷：谷底是河 */
-  { fogN: 420, fogF: 5000, deck: 0.1, deckY: 60, cuY: [450, 640], tower: 0.8, rain: 0, sea: 0x24465c } /* 雪峰：冰洋 */
+  { fogN: 420, fogF: 5000, deck: 0.1, deckY: 60, cuY: [450, 640], tower: 0.8, rain: 0, sea: 0x24465c }, /* 雪峰：冰洋 */
+  { fogN: 700, fogF: 6800, deck: 0.1, deckY: 560, cuY: [500, 660], tower: 0.8, rain: 0, land: 1, base: 0, sun: [-0.5, 0.55, 0.67] } /* 第六批 巨人關：陸地。天空沿用場景 0；太陽在玩家背後，巨人正面受光 */
 ];
+const 場景底 = i => SCN[i].base ?? i; /* 天空、環境圖用哪一組 */
 
 /* ───────── 初始化：只記下共用資源，真正建場景在第一次 enter ───────── */
 export function init(shared) {
@@ -232,6 +238,7 @@ function build() {
   B.spark = new Inst(P.砲彈, fx('FIRE', '砲彈', { colB: 0xff6a10, tex: 0.1 }), 180, 8); S.spark = new Sim(B.spark);
   B.debris = new Inst(P.殘骸, lit('殘骸', { metal: 0.5, rough: 0.6 }), 36, 0); S.debris = new Sim(B.debris, { lit: true });
   const fr = P.火球.box.getSize(new THREE.Vector3()); B.ring = new Inst(P.火球, fx('RING', '火球', { r: Math.max(fr.x, fr.z) / 2, side: THREE.DoubleSide }), 12, 8); S.ring = new Sim(B.ring);
+  B.shock = new Inst(P.火球, B.ring.mesh.material, 8, 8); B.rock = new Inst(P.殘骸, lit('殘骸', { metal: 0.1, rough: 0.9 }), 6, 0); st.ringR = Math.max(fr.x, fr.z) / 2 * 0.6; st.glowR = Math.max(...P.砲彈.box.getSize(new THREE.Vector3()).toArray()) / 2;
   B.splash = new Inst(P.水花, fx('SMOKE', '水花'), 36, -3); S.splash = new Sim(B.splash);
   /* 雲、煙（方片） */
   const pq = track(new THREE.PlaneGeometry(1, 1)), qp = { geo: pq, tris: 2, map: SH.cloudAtlas, box: new THREE.Box3() };
@@ -244,13 +251,13 @@ function build() {
 /* ───────── 場景時段 ───────── */
 function applyScene(i) {
   i = Math.max(0, Math.min(SCN.length - 1, i | 0)); st.scene = i;
-  const s = SH.STAGES[i], c = SCN[i], sd = new THREE.Vector3(...s.sun).normalize();
+  const c = SCN[i], b0 = 場景底(i), s = SH.STAGES[b0], sd = new THREE.Vector3(...(c.sun || s.sun)).normalize(); sea.visible = !c.land; if (land) land.visible = !!c.land;
   UC.uSunDir.value.copy(sd); UC.uSunCol.value.set(s.sunCol).multiplyScalar(s.sunI / 3);
   UC.uAmb.value.set(s.hemiS).multiplyScalar(s.hemiI * 1.1); UC.uFogCol.value.set(s.fog); UC.uNight.value = s.storm ? 1 : 0;
   UC.uFogNear.value = c.fogN; UC.uFogFar.value = c.fogF; UC.uCloudCol.value.set(s.cloud); UC.uCloudSh.value.set(s.cloudSh); UC.uSeaCol.value.set(c.sea ?? s.sea);
   for (const [L, H] of [[sun, hemi], [sun2, hemi2]]) { L.color.set(s.sunCol); L.intensity = s.sunI; L.position.copy(sd).multiplyScalar(50); L.target.position.set(0, 0, 0); H.color.set(s.hemiS); H.groundColor.set(s.hemiG); H.intensity = s.hemiI; }
-  st.hemiI = s.hemiI; st.ckK = [1, 0.85, 0.42, 0.95, 1][i]; st.ckAmb.intensity = [0.4, 0.42, 0.32, 0.4, 0.4][i]; st.ckLamp.intensity = [0.35, 0.4, 0.5, 0.35, 0.35][i]; /* 座艙內部亮度：夜裡座艙在陰影中，不可比外面亮 */
-  scene.environment = ckScene.environment = SH.envTargets[i] || null;
+  st.hemiI = s.hemiI; st.ckK = [1, 0.85, 0.42, 0.95, 1][b0]; st.ckAmb.intensity = [0.4, 0.42, 0.32, 0.4, 0.4][b0]; st.ckLamp.intensity = [0.35, 0.4, 0.5, 0.35, 0.35][b0]; /* 座艙內部亮度：夜裡座艙在陰影中，不可比外面亮 */
+  scene.environment = ckScene.environment = SH.envTargets[b0] || null;
   const u = sky.material.uniforms; u.uZen.value.set(s.zen); u.uMid.value.set(s.mid); u.uHor.value.set(s.hor); u.uSunC.value.set(s.sunCol);
   const su = sea.material.uniforms; su.uZen.value.set(s.zen); su.uHor.value.set(s.hor); su.uGlint.value = s.storm ? 0.25 : s.glint[1] * 0.8 + 0.2; /* 雷雨夜：月光反光弱 */ su.uLift.value.setRGB(...(s.storm ? [0.010, 0.016, 0.026] : [0, 0, 0]));
   overlay.material.uniforms.uSunC.value.set(s.sunCol); overlay.material.uniforms.uVeilC.value.set(s.cloud).lerp(new THREE.Color(s.fog), 0.4);
@@ -259,17 +266,23 @@ function applyScene(i) {
 }
 
 /* ───────── 第五批：山壁、石拱、機甲 ───────── */
-const XP = {}; /* 已載入的額外模型 */
-function fitExtra(list, c) { const o = list[0], g = o.geo; if (c.rotY) g.applyMatrix4(new THREE.Matrix4().makeRotationY(c.rotY)); g.computeBoundingBox(); const b = g.boundingBox, z = b.getSize(new THREE.Vector3()), m = b.getCenter(new THREE.Vector3()), k = c.fit === 'box' ? [1 / z.x, 1 / z.y, 1 / z.z] : [1 / z.y, 1 / z.y, 1 / z.y];
-  g.translate(-m.x, c.fit === 'mid' ? -m.y : -b.min.y, -m.z); g.applyMatrix4(new THREE.Matrix4().makeScale(...k)); g.computeBoundingBox(); g.computeBoundingSphere(); if (o.map) o.map.anisotropy = c.land ? 8 : 4; return { geo: g, map: o.map, box: g.boundingBox.clone(), tris: (g.index ? g.index.count : g.attributes.position.count) / 3 }; }
+const XP = {}, 載中 = new Set(); /* 已載入的額外模型、載入中的選配 */
+function fitExtra(list, c) { const o = list[0], g = o.geo; if (c.rotY) g.applyMatrix4(new THREE.Matrix4().makeRotationY(c.rotY)); g.computeBoundingBox(); const b = g.boundingBox, z = b.getSize(new THREE.Vector3()), m = b.getCenter(new THREE.Vector3()), k = c.fit === 'box' ? [1 / z.x, 1 / z.y, 1 / z.z] : c.fit === 'tile' ? [1 / z.x, 1 / z.x, 1 / z.z] : [1 / z.y, 1 / z.y, 1 / z.y];
+  g.translate(-m.x, c.fit === 'mid' ? -m.y : -b.min.y, -m.z); g.applyMatrix4(new THREE.Matrix4().makeScale(...k)); g.computeBoundingBox(); g.computeBoundingSphere(); if (o.map) o.map.anisotropy = c.land || c.skin || c.town ? 8 : 4; return { geo: g, map: o.map, box: g.boundingBox.clone(), tris: (g.index ? g.index.count : g.attributes.position.count) / 3 }; }
 /* 進任務前呼叫：把這個任務要的模型載好；缺檔時丟出錯誤，由 遊戲.js 決定改用沒有山壁的版本 */
 export async function 預載(task) {
-  const need = 任務模型(task | 0).filter(k => !XP[k]); let bad = null;
-  await Promise.all(need.map(async k => { for (let i = 0; i < 3 && !XP[k]; i++) { const l = await SH.loadExtra('模型/' + k + '.glb?v=20270102091544'); if (l) XP[k] = fitExtra(l, EXTRA[k]); else await new Promise(r => setTimeout(r, 300 + i * 400)); } if (!XP[k]) bad = k; }));
+  const all = 任務模型(task | 0).filter(k => !XP[k] && !載中.has(k)), need = all.filter(k => !EXTRA[k].opt), 選 = all.filter(k => EXTRA[k].opt); let bad = null;
+  const 載 = async k => { for (let i = 0; i < 3 && !XP[k]; i++) { const l = await SH.loadExtra('模型/' + k + '.glb?v=20270102123155'); if (l) XP[k] = fitExtra(l, EXTRA[k]); else await new Promise(r => setTimeout(r, 300 + i * 400)); } if (!XP[k] && !EXTRA[k].opt) bad = k; };
+  /* 城鎮模型、地面圖是選配：最多等 6 秒，沒到就先進場，到了再補上；只有首領模型是必需 */
+  const 補上 = () => { if (!active || !built) return; try { addExtraBatches(); if (land && 地圖) land.material.uniforms.uTown.value = 地圖; } catch (e) { console.warn(e); } }; /* 每個檔一到就各自補上 */
+  const 補 = async () => { await Promise.all(選.map(async k => { 載中.add(k); try { await 載(k); } finally { 載中.delete(k); 補上(); } })); };
+  const 圖片 = async () => { if ((task | 0) !== 0 || 地圖 || 載中.has('圖')) return; 載中.add('圖'); try { const tx = await new THREE.TextureLoader().loadAsync(new URL('圖/城鎮地面.webp?v=20270102123155', import.meta.url).href); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 8; 地圖 = tx; } catch (e) { /* 用素色地面 */ } finally { 載中.delete('圖'); 補上(); } };
+  const 選配 = Promise.all([補(), 圖片()]).catch(() => {});
+  await Promise.all([...need.map(載), Promise.race([選配, new Promise(r => setTimeout(r, 6000))])]);
   if (bad) throw new Error('模型載入失敗：' + bad);
 }
-function addExtraBatches() { for (const k in XP) if (!B[k]) { const c = EXTRA[k]; SH.parts[k] = SH.parts[k] || XP[k];
-  B[k] = new SH.Inst(XP[k], track(SH.litMaterial(XP[k].map, c.land ? { metal: 0, rough: 0.92, env: 0.35, rim: 0.22 } : { metal: 0.45, rough: 0.5, env: 0.9, rim: 1.1 }, UC)), c.cap, 0); scene.add(B[k].mesh); if (!c.land) FOE_BATCH[k] = c.cap; } }
+function addExtraBatches() { if (XP.巨型機器人 && !巨) 建巨人(); if (!land) 建陸地(); for (const k in XP) if (!B[k] && !EXTRA[k].skin) { const c = EXTRA[k]; SH.parts[k] = SH.parts[k] || XP[k];
+  B[k] = new SH.Inst(XP[k], track(SH.litMaterial(XP[k].map, c.land || c.town ? { metal: 0, rough: 0.92, env: 0.35, rim: c.town ? 0.05 : 0.22 } : { metal: 0.45, rough: 0.5, env: 0.9, rim: 1.1 }, UC)), c.cap, 0); scene.add(B[k].mesh); if (!c.land && !c.town) FOE_BATCH[k] = c.cap; } }
 function drawLand(state) {
   for (const k in XP) if (EXTRA[k].land && B[k]) B[k].begin(); B.fix.begin(); B.ammo.begin();
   const L = state.地形, c = cam.position; if (L) {
@@ -277,9 +290,124 @@ function drawLand(state) {
       const d = Math.hypot(o.x - c.x, o.z - c.z), R = Math.hypot(o.sx, o.sz, o.sy) / 2; if (d - R > SCN[st.scene].fogF || !visible(o.x, o.sy / 2, o.z, R)) continue;
       const near = o.k === '石拱' ? '石拱' : o.k === '山壁' && d < 430 && B.山壁 && B.山壁.n < 15 ? '山壁' : o.k + '遠', I = B[near]; if (!I) continue;
       T.m.compose(T.v.set(o.x, -1, o.z), T.q.setFromAxisAngle(T.Y, o.rot), T.s.set(o.sx, o.sy, o.sz)); I.add(T.m, o.c, o.c, o.c, 1, 0); }
-    for (const it of state.items || []) { if (it.got) continue; const d = Math.hypot(it.x - c.x, it.z - c.z); if (d > 900 || !visible(it.x, it.y, it.z, 10)) continue; T.m.compose(T.v.set(it.x, it.y, it.z), T.q.setFromAxisAngle(T.Y, st.t * 1.5), T.s.set(9, 9, 9)); B[it.type].add(T.m, 1, 1, 1, 1, 0.25); }
   }
+  for (const it of state.items || []) { if (it.got) continue; const d = Math.hypot(it.x - c.x, it.z - c.z); if (d > 900 || !visible(it.x, it.y, it.z, 10)) continue; T.m.compose(T.v.set(it.x, it.y, it.z), T.q.setFromAxisAngle(T.Y, st.t * 1.5), T.s.set(9, 9, 9)); B[it.type].add(T.m, 1, 1, 1, 1, 0.25); }
   for (const k in XP) if (EXTRA[k].land && B[k]) B[k].end(); B.fix.end(); B.ammo.end();
+}
+
+/* ───────── 第六批：巨人首領、城鎮、環繞雲 ───────── */
+let 巨 = null, land = null, 地圖 = null, 格圖 = null; /* 格圖：16×16 格，R＝種類（0 農田、1 城鎮、2 廢墟）、G＝轉向 0～3 */
+const 格 = 260, 格數 = 16, 格半 = 8, 格資料 = new Uint8Array(格數 * 格數 * 4);
+/* 巨人：Tripo 模型整塊分給 13 個關節（硬表面，只在接縫短距離混合），矩陣直接用 state.巨人.M，畫面和碰撞永遠一致 */
+function 建巨人() {
+  const x = XP.巨型機器人, g = x.geo, p = g.attributes.position, n = p.count, si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { const [a, b, w] = 歸屬(p.getX(i), p.getY(i), p.getZ(i)); si[i * 4] = a; si[i * 4 + 1] = b; sw[i * 4] = 1 - w; sw[i * 4 + 1] = w; }
+  g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4)); g.setAttribute('iA', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  const bones = []; for (let i = 0; i < 13; i++) { const b = new THREE.Bone(); b.matrixAutoUpdate = b.matrixWorldAutoUpdate = false; bones.push(b); }
+  const mat = SH.litMaterial(x.map, { metal: 0.4, rough: 0.58, env: 0.6, rim: 0.35 }, UC), m = new THREE.SkinnedMesh(g, mat);
+  m.bindMode = THREE.DetachedBindMode; m.bind(new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4())), new THREE.Matrix4()); m.frustumCulled = false; m.visible = false; scene.add(m);
+  track(mat); 巨 = { mesh: m, bones };
+}
+const 影序 = Array.from({ length: 16 }, (_, i) => i); /* 影子用前 16 條膠囊（後面的腳掌細部影子看不出來） */
+function 擺巨人(state) {
+  if (!巨) return; const g = state.巨人; 巨.mesh.visible = !!g; if (!g) return; const M = g.M;
+  for (let j = 0; j < 13; j++) { const o = j * 12; 巨.bones[j].matrixWorld.set(M[o], M[o + 1], M[o + 2], M[o + 3], M[o + 4], M[o + 5], M[o + 6], M[o + 7], M[o + 8], M[o + 9], M[o + 10], M[o + 11], 0, 0, 0, 1); }
+  /* 地面影子：把身體膠囊沿太陽方向投到地面 */
+  if (land) { const u = land.material.uniforms.uCap.value, d = UC.uSunDir.value, kx = d.x / d.y, kz = d.z / d.y, L = 世界膠囊(g, 巨.caps || (巨.caps = [])), R = land.material.uniforms.uCapR.value; for (let i = 0; i < 16; i++) { const C = L[影序[i]]; u[i].set(C.a[0] - C.a[1] * kx, C.a[2] - C.a[1] * kz, C.b[0] - C.b[1] * kx, C.b[2] - C.b[1] * kz); R[i] = C.r; } }
+}
+/* 陸地：遠近都用 Tripo 城鎮、廢墟的俯視圖鋪（圖/城鎮地面.webp），其餘是程式算的農田；近處再放立體模型 */
+function 建陸地() {
+  格圖 = track(new THREE.DataTexture(格資料, 格數, 格數)); 格圖.needsUpdate = true;
+  const blank = track(new THREE.DataTexture(new Uint8Array([104, 112, 84, 255]), 1, 1)); blank.needsUpdate = true;
+  land = new THREE.Mesh(sea.geometry, track(new THREE.ShaderMaterial({
+    uniforms: { uGrid: { value: 格圖 }, uTown: { value: 地圖 || blank }, uCap: { value: Array.from({ length: 16 }, () => new THREE.Vector4(9e5, 9e5, 9e5, 9e5)) }, uCapR: { value: new Float32Array(16) }, uTime: UC.uTime, uSunDir: UC.uSunDir, uSunCol: UC.uSunCol, uAmb: UC.uAmb, uFog: UC.uFogFl, uFogN: UC.uFogNear, uFogF: UC.uFogFar },
+    vertexShader: 'varying vec3 vW; void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); wp.y = 0.0; vW = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }',
+    fragmentShader: `
+uniform sampler2D uGrid, uTown; uniform vec4 uCap[16]; uniform float uCapR[16]; uniform vec3 uSunDir, uSunCol, uFog, uAmb; uniform float uTime, uFogN, uFogF; varying vec3 vW;
+float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float ns(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), f.x), f.y); }
+void main(){
+  vec2 p = vW.xz; float L = length(cameraPosition - vW), fp = length(fwidth(p));
+  /* 農田：大區塊各自轉向，田塊長短不一，田埂與犁溝遠處收掉 */
+  vec2 big = floor(p / 520.0 + 0.5 * vec2(ns(p / 700.0), ns(p / 700.0 + 9.0))); float an = h2(big) * 3.14; vec2 q = mat2(cos(an), -sin(an), sin(an), cos(an)) * p;
+  float row = floor(q.y / 64.0); vec2 cell = vec2(floor((q.x + h2(vec2(row, big.x)) * 150.0) / 118.0), row), lc = vec2(fract((q.x + h2(vec2(row, big.x)) * 150.0) / 118.0) * 118.0, fract(q.y / 64.0) * 64.0);
+  float k = h2(cell + big * 7.0); vec3 c = k < 0.34 ? vec3(0.17, 0.23, 0.07) : k < 0.56 ? vec3(0.27, 0.29, 0.10) : k < 0.76 ? vec3(0.40, 0.33, 0.16) : k < 0.9 ? vec3(0.23, 0.17, 0.10) : vec3(0.11, 0.18, 0.06);
+  c *= 0.82 + 0.36 * ns(p / 23.0); c *= 1.0 + 0.14 * sin(q.y * 1.3) * (1.0 - smoothstep(0.6, 2.2, fp));
+  float ed = min(min(lc.x, 118.0 - lc.x), min(lc.y, 64.0 - lc.y)); c = mix(c, vec3(0.07, 0.11, 0.04), (1.0 - smoothstep(1.2, 2.6 + fp, ed)) * 0.75);
+  float fo = smoothstep(0.58, 0.68, ns(p / 330.0 + 3.7)); c = mix(c, vec3(0.05, 0.10, 0.035) * (0.7 + 0.8 * ns(p / 7.0)), fo); /* 樹林 */
+  /* 城鎮、廢墟格 */
+  vec2 g = p / ${格.toFixed(1)}, gi = floor(g), gf = fract(g) - 0.5;
+  if (max(abs(gi.x + 0.5), abs(gi.y + 0.5)) < ${格半.toFixed(1)}) { vec4 t = texture2D(uGrid, (gi + ${(格半 + 0.5).toFixed(1)}) / ${格數.toFixed(1)}); float kind = floor(t.r * 255.0 + 0.5), ro = floor(t.g * 255.0 + 0.5) * 1.5707963;
+    if (kind > 0.5) { float co = cos(ro), si = sin(ro); vec2 l = vec2(gf.x * co - gf.y * si, gf.x * si + gf.y * co); vec2 uv = vec2(l.x + 0.5, 0.5 - l.y); uv = clamp(uv, 0.006, 0.994); uv.x = (uv.x + (kind > 1.5 ? 1.0 : 0.0)) * 0.5;
+      vec3 tc = textureGrad(uTown, uv, dFdx(l) * vec2(0.5, -1.0), dFdy(l) * vec2(0.5, -1.0)).rgb; c = mix(c, tc * 0.95, 1.0); } }
+  /* 巨人影子（柔邊）與雲影 */
+  float sh = 1.0; for (int i = 0; i < 16; i++) { vec2 a = uCap[i].xy, b = uCap[i].zw - a, d = p - a; float h = clamp(dot(d, b) / max(dot(b, b), 1.0), 0.0, 1.0); sh = min(sh, smoothstep(uCapR[i] * 0.72, uCapR[i] * 1.2, length(d - b * h))); }
+  float cl = smoothstep(0.5, 0.72, ns(p / 620.0 + uTime * 0.006)); sh = min(sh, 1.0 - 0.45 * cl);
+  vec3 o = c * (uAmb * 0.95 + uSunCol * max(uSunDir.y, 0.0) * 1.9 * sh);
+  gl_FragColor = vec4(o, 1.0);
+  #include <tonemapping_fragment>
+  float f = smoothstep(uFogN, uFogF, L); gl_FragColor.rgb = mix(gl_FragColor.rgb, uFog, max(f * 0.985, smoothstep(0.0, 1.0, (L - 300.0) / 3800.0) * 0.55));
+  #include <colorspace_fragment>
+}` })));
+  land.frustumCulled = false; land.renderOrder = -50; land.visible = SCN[Math.max(0, st.scene)].land ? true : false; scene.add(land);
+}
+function 重設城鎮(state) {
+  for (let j = 0; j < 格數; j++) for (let i = 0; i < 格數; i++) { const x = i - 格半 + 0.5, z = j - 格半 + 0.5, r = Math.hypot(x, z), h = hash(i * 3 + 1, j * 5 + 2), o = (j * 格數 + i) * 4;
+    格資料[o] = r > 7.6 ? 0 : r < 1.6 ? (h < 0.3 ? 2 : 1) : h < 0.07 ? 2 : h < (r < 4 ? 0.62 : 0.45) ? 1 : 0; 格資料[o + 1] = hash(i + 7, j + 3) * 4 | 0; 格資料[o + 3] = 255; }
+  if (格圖) 格圖.needsUpdate = true; if (land) land.material.uniforms.uTown.value = 地圖 || land.material.uniforms.uTown.value; st.fires = [];
+}
+function 毀格(x, z) { const i = Math.floor(x / 格) + 格半, j = Math.floor(z / 格) + 格半; if (i < 0 || j < 0 || i >= 格數 || j >= 格數) return; const o = (j * 格數 + i) * 4; if (格資料[o] === 1) { 格資料[o] = 2; if (格圖) 格圖.needsUpdate = true; } (st.fires || (st.fires = [])).push([x, z, st.t]); if (st.fires.length > 10) st.fires.shift(); }
+const 近格 = [];
+function 畫城鎮(state) {
+  for (const k of ['城鎮', '城鎮遠', '廢墟街區', '廢墟街區遠']) if (B[k]) B[k].begin(); let tris = 0;
+  if (SCN[st.scene].land) { const c = cam.position; 近格.length = 0;
+    for (let j = 0; j < 格數; j++) for (let i = 0; i < 格數; i++) { const o = (j * 格數 + i) * 4, k = 格資料[o]; if (!k) continue; const x = (i - 格半 + 0.5) * 格, z = (j - 格半 + 0.5) * 格, d = Math.hypot(x - c.x, z - c.z, c.y * 0.8); if (d > (k === 2 ? 1500 : 900) || !visible(x, 20, z, 190)) continue; 近格.push([d, k, x, z, 格資料[o + 1]]); }
+    近格.sort((a, b) => a[0] - b[0]); let n = 0;
+    for (const [d, k, x, z, ro] of 近格) { const name = k === 2 ? '廢墟街區' : '城鎮', hi = B[name], lo = B[name + '遠'], I = d < 420 && n < 4 && hi && hi.n < hi.cap ? (n++, hi) : lo && lo.n < lo.cap ? lo : null; if (!I) continue;
+      const 底 = k === 2 ? 0.0535 : 0.0595, sy = Math.min(k === 2 ? 格 * 0.46 : 格 * 1.1, 28 / (XP[name + (I === lo ? '遠' : '')].box.max.y - 底)); /* 最高點不超過 30：低於自動拉起高度，不會穿樓 */ T.m.compose(T.v.set(x, 1.2 - 底 * sy, z), T.q.setFromAxisAngle(T.Y, ro * Math.PI / 2), T.s.set(格, sy, 格)); I.add(T.m, 1, 1, 1, 0, 0); } }
+  for (const k of ['城鎮', '城鎮遠', '廢墟街區', '廢墟街區遠']) if (B[k]) { B[k].end(); tris += B[k].tris; } return tris;
+}
+/* 揚塵：土色煙團往外往上 */
+function 塵(x, y, z, s, n, life, v = 0) { for (let i = 0; i < n; i++) { const a = RND() * 6.28, r = RND() * s * 0.5, g = 0.5 + RND() * 0.18; S.trail.spawn(x + Math.cos(a) * r, y + RND() * s * 0.15, z + Math.sin(a) * r, Math.cos(a) * (v + s * 0.12), s * (0.06 + RND() * 0.12), Math.sin(a) * (v + s * 0.12), life * (0.7 + RND() * 0.6), s * 0.45, s * (1.1 + RND() * 0.5), g, g * 0.9, g * 0.76, 0.6, { drag: 0.7, ex: (RND() * 4 | 0) + (RND() < 0.5 ? 8 : 0), fin: 0.12 }); } }
+function 巨事件(e, X, Y, Z, d) {
+  const near = Math.max(0, 1 - d / 1100);
+  switch (e.type) {
+    case 'stomp': { const s = (e.size || 2) * 34; 塵(X, 4, Z, s, 10 + (e.size || 2) * 3, 4.5, 26); if ((e.size || 0) >= 2) 毀格(X, Z); st.shake = Math.max(st.shake, near * 0.16 * (e.size || 2)); break; }
+    case 'burn': explosion(X, 8, Z, 4, d); 毀格(X, Z); break;
+    case 'roar': case 'phase': st.shake = Math.max(st.shake, 0.6 * near + 0.15); st.flash = Math.max(st.flash, 0.28); st.flashC = [1, 0.5, 0.25]; break;
+    case 'emp': st.flash = Math.max(st.flash, 0.55); st.flashC = [0.55, 0.75, 1]; S.ring.spawn(X, Y, Z, 0, 0, 0, 1.1, 20 / st.ringR, 900 / st.ringR, 0.5, 0.75, 1, 1, { sy: 1 }); break;
+    case 'partdown': explosion(X, Y, Z, 4, d); S.ring.spawn(X, Y, Z, 0, 0, 0, 0.8, 8 / st.ringR, 120 / st.ringR, 1, 0.75, 0.4, 1, { sy: 1 }); st.flash = Math.max(st.flash, 0.3 * near); break;
+    case 'fall': explosion(X, Y, Z, 5, d); st.shake = Math.max(st.shake, 0.6); break;
+  }
+}
+/* 部位脈動光、擊毀後的火與煙、核心、主砲光束、衝擊環、巨石、地面火災（在 drawWorld 的批次裡） */
+function 光球(x, y, z, r, a, cr, cg, cb) { T.m.compose(T.v.set(x, y, z), T.q.identity(), T.s.setScalar(r / st.glowR)); B.glow.add(T.m, cr, cg, cb, a, 0); }
+function 畫巨人特效(state, t, dt) {
+  const g = state.巨人, c = cam.position;
+  g.部位.forEach((q, i) => { const P = 巨部位[i], w = 巨點(g, P.j, P.p), R0 = P.r * 巨高;
+    if (q.毀) { if (dt > 0 && RND() < dt * 5) { const k = 0.1 + RND() * 0.06; S.trail.spawn(w[0], w[1], w[2], (RND() - 0.5) * 8, 16 + RND() * 10, (RND() - 0.5) * 8, 4.5, R0 * 0.9, R0 * 4, k, k, k, 0.7, { ex: (RND() * 4 | 0) + (RND() < 0.5 ? 8 : 0), fin: 0.08, drag: 0.2 }); }
+      if (dt > 0 && RND() < dt * 9) S.fire.spawn(w[0] + (RND() - 0.5) * R0, w[1] + (RND() - 0.5) * R0, w[2] + (RND() - 0.5) * R0, 0, 14, 0, 0.5, R0 * 0.35, R0 * 0.8, 1, 0.68, 0.34, 0.9, { fin: 0.05 }); return; }
+    if (P.k === 'core') { const k = Math.max(0.18, g.核心開 * 0.6, g.蓄力), f = 0.9 + 0.1 * Math.sin(t * (8 + 30 * g.蓄力)); 光球(w[0], w[1], w[2], R0 * (0.85 + 0.9 * g.蓄力) * f, 0.35 + 0.65 * k, 1, 0.72 + 0.25 * g.蓄力, 0.35 + 0.5 * g.蓄力); return; }
+    if (q.瞄) { 光球(w[0], w[1], w[2], R0 * (1.5 + 0.5 * Math.sin(t * 40)), 1, 1, 0.9, 0.6); return; } /* 前臂砲開火前 0.7 秒 */
+    if (q.活) { const f = 0.5 + 0.5 * Math.sin(t * 4 + i); 光球(w[0], w[1], w[2], R0 * (0.75 + 0.25 * f), 0.3 + 0.4 * f, 1, 0.55, 0.2); } });
+  const L = g.光束; if (L) { const len = L.len, T3 = T.v2.set(L.dx, L.dy, L.dz); T.q.setFromUnitVectors(T.Z, T3); const mx = L.x + L.dx * len / 2, my = L.y + L.dy * len / 2, mz = L.z + L.dz * len / 2, f = 1 + 0.1 * Math.sin(t * 60);
+    for (const [r, cr, cg, cb] of [[L.r * 2.6, 1.5, 0.5, 0.15], [L.r * 1.5, 1.7, 1.0, 0.45], [L.r * 0.8, 2, 1.8, 1.4]]) { T.m.compose(T.v.set(mx, my, mz), T.q, T.s.set(2 * r * f / 0.15, 2 * r * f / 0.15, len / 0.7)); B.shot.add(T.m, cr, cg, cb, 1); }
+    光球(L.x, L.y, L.z, L.r * 4 * f, 1, 1, 0.9, 0.6); st.boom = Math.max(st.boom, 0.6); flashLight.position.set(L.x + L.dx * 60, L.y + L.dy * 60, L.z + L.dz * 60); }
+  for (const h of state.危險 || []) {
+    if (h.k === 'shock') { const k = 1 - h.t / h.T; T.m.compose(T.v.set(h.x, 6, h.z), T.q.identity(), T.s.set(h.r / st.ringR, 20 / st.ringR, h.r / st.ringR)); B.shock.add(T.m, 1, 0.82, 0.55, k); if (dt > 0) for (let i = 0; i < 7; i++) { const a = RND() * 6.28; 塵(h.x + Math.cos(a) * h.r, 4, h.z + Math.sin(a) * h.r, 46, 1, 1.8); } }
+    else if (h.k === 'rock') { T.q.setFromEuler(T.e.set(h.t * 2.1, h.t * 1.3, 0)); T.m.compose(T.v.set(h.x, h.y, h.z), T.q, T.s.setScalar(h.r * 2 / (st.rockR || (st.rockR = Math.max(...SH.parts.殘骸.box.getSize(new THREE.Vector3()).toArray()))))); B.rock.add(T.m, 0.75, 0.7, 0.65, 0, 0); h.id = h.id || ('k' + (st.rk = (st.rk || 0) + 1)); trailPuff(h.id, h.x, h.y, h.z, 9, 2.4, 9, 26, 0.45, 0.5, dt); }
+    else if (h.k === 'flak' && h.T - h.t < 0.5) 光球(h.x, h.y, h.z, 3 + 5 * (1 - (h.T - h.t) * 2), 0.8, 1, 0.5, 0.25);
+  }
+  if (dt > 0) for (const f of st.fires || []) { const age = st.t - f[2]; if (age > 45) continue; if (Math.hypot(f[0] - c.x, f[1] - c.z) > 1800) continue; if (RND() < dt * 1.6) { const k = 0.14 + RND() * 0.08; S.trail.spawn(f[0] + (RND() - 0.5) * 90, 14, f[1] + (RND() - 0.5) * 90, 5, 20, 3, 7, 22, 90, k, k, k, 0.55, { ex: (RND() * 4 | 0) + (RND() < 0.5 ? 8 : 0), fin: 0.15 }); } if (RND() < dt * 3) S.fire.spawn(f[0] + (RND() - 0.5) * 120, 8, f[1] + (RND() - 0.5) * 120, 0, 10, 0, 0.8, 5, 14, 1, 0.62, 0.3, 0.9, { fin: 0.1 }); }
+}
+/* 環繞巨人的雲帶：腰到胸下方一圈慢慢轉，頭和胸口核心露在雲上面；另有幾片掛在肩後 */
+function 巨雲(c) {
+  const g = st.巨; let d = 0; if (g.倒下 > 2) return 0; const D0 = Math.hypot(g.x - c.x, 530 - c.y, g.z - c.z) || 1;
+  const 讓 = (x, y, z) => { const dx = x - c.x, dy = y - c.y, dz = z - c.z, L = Math.hypot(dx, dy, dz) || 1; if (L > D0) return 1; const k = (dx * (g.x - c.x) + dy * (530 - c.y) + dz * (g.z - c.z)) / (L * D0); return 1 - 0.8 * THREE.MathUtils.smoothstep(k, 0.955, 0.99); }; /* 擋在鏡頭和巨人胸口之間的雲變淡，部位一定看得到 */
+  for (let i = 0; i < 17; i++) { const a = i / 17 * 6.2832 + st.t * 0.018 + hash(i, 1) * 0.3, r = 250 + hash(i, 2) * 190, w = 190 + hash(i, 3) * 130, y = 335 + hash(i, 4) * 70, x = g.x + Math.cos(a) * r, z = g.z + Math.sin(a) * r;
+    if (visible(x, y, z, w)) addPuff(x, y, z, w, w * 0.45, 1.16, 0.9 * 讓(x, y, z), (hash(i, 5) * 4 | 0) + (hash(i, 6) < 0.5 ? 8 : 0)); d = Math.max(d, inside(x, y, z, w * 0.7)); }
+  for (let i = 0; i < 6; i++) { const a = -g.yaw - Math.PI / 2 + Math.PI + (i - 2.5) * 0.42, r = 330 + hash(i, 12) * 120, w = 200 + hash(i, 13) * 110, y = 545 + hash(i, 14) * 60, x = g.x + Math.cos(a) * r, z = g.z + Math.sin(a) * r; if (visible(x, y, z, w)) addPuff(x, y, z, w, w * 0.4, 1.16, 0.75 * 讓(x, y, z), (hash(i, 15) * 4 | 0)); d = Math.max(d, inside(x, y, z, w * 0.6)); }
+  return d;
 }
 
 /* ───────── 進入／離開 ───────── */
@@ -288,7 +416,7 @@ export function enter(state) {
   if (!built) build(); addExtraBatches();
   if (!active) { st.expSave = R.toneMappingExposure; st.prSave = R.getPixelRatio(); st.pr = st.prSave; st.autoClear = R.autoClear; } /* 修正1 L06：重來會再次 enter（中間沒有 exit），只在第一次進入時保存主畫面參數 */
   active = true; st.scene = -1; st.t = 0; clearFx(); st.maxCalls = 0; st.maxTris = 0; st.maxOver = 0;
-  applyScene(state ? state.scene : 0);
+  applyScene(state ? state.scene : 0); 重設城鎮(state);
   loadCockpit();
   /* 先編譯著色器（第一次爆炸不卡頓） */
   for (const k in B) B[k].mesh.count = 1; try { R.compile(scene, cam); R.compile(ckScene, ckCam); } catch (e) { /* 部分瀏覽器不支援預編譯 */ } for (const k in B) B[k].mesh.count = 0;
@@ -296,11 +424,11 @@ export function enter(state) {
 }
 export function exit() {
   if (!active) return; active = false;
-  clearFx(); for (const k in B) { B[k].begin(); B[k].end(); }
+  clearFx(); for (const k in B) { B[k].begin(); B[k].end(); } if (巨) 巨.mesh.visible = false;
   R.autoClear = st.autoClear ?? true; R.toneMappingExposure = SH.mainExposure ? SH.mainExposure() : st.expSave; /* 以主畫面目前關卡的曝光為準 */ if (SH.mainPixelRatio && +SH.mainPixelRatio() > 0) st.prSave = +SH.mainPixelRatio(); if (Math.abs(R.getPixelRatio() - st.prSave) > 1e-3) { R.setPixelRatio(st.prSave); const sz = R.getSize(T.v2d || (T.v2d = new THREE.Vector2())); R.setSize(sz.x, sz.y, false); }
   /* 釋放：這個模式建立的著色器程式（材質 dispose）與座艙模型；共用的模型頂點資料不動 */
   for (const x of own) if (x.isMaterial || x.isTexture) x.dispose();
-  dropCockpit();
+  dropCockpit(); if (巨) { scene.remove(巨.mesh); 巨.mesh.skeleton.dispose(); const i = own.indexOf(巨.mesh.material); if (i >= 0) own.splice(i, 1); 巨 = null; }
 }
 function clearFx() { for (const k in S) { S[k].d.fill(0); S[k].head = 0; S[k].inst.begin(); S[k].inst.end(); } st.shake = st.red = st.crack = st.flash = st.veil = st.boom = 0; st.trail.clear(); st.lastFoe.clear(); if (flashLight) flashLight.intensity = 0; }
 
@@ -348,7 +476,7 @@ function useJet(jet) {
 /* ───────── 事件特效（單位已放大到座艙世界比例） ───────── */
 const RND = Math.random;
 function explosion(X, Y, Z, size, near) {
-  const n = Math.max(1, Math.min(3, Math.round(size) || 1)), s = size >= 4 ? 20 : size < 1 ? 2.2 * Math.max(0.5, size) + 0.6 : [3.2, 6, 11][n - 1]; /* 介面：飛彈 0.6～1、無人機 1、戰機 2、大型 3、母艦 4 */
+  const n = Math.max(1, Math.min(3, Math.round(size) || 1)), s = size >= 5 ? 46 : size >= 4 ? 20 : size < 1 ? 2.2 * Math.max(0.5, size) + 0.6 : [3.2, 6, 11][n - 1]; /* 介面：飛彈 0.6～1、無人機 1、戰機 2、大型 3、母艦 4 */
   for (let i = 0; i < [5, 8, 12][n - 1]; i++) { const a = RND() * 6.28, b = (RND() - 0.5) * 2, r = RND() * 0.45 * s;
     S.fire.spawn(X + Math.cos(a) * r, Y + b * r * 0.5, Z + Math.sin(a) * r, Math.cos(a) * 1.6 * s, b * 1.2 * s, Math.sin(a) * 1.6 * s, 0.6 + RND() * 0.5, 0.3 * s, (1.0 + RND() * 0.6) * s, 1, 0.72, 0.38, 1, { drag: 2.6, delay: i * 0.03, ex: 0.88, fin: 0.04 }); }
   for (let i = 0; i < [4, 7, 10][n - 1]; i++) { const a = RND() * 6.28, r = RND() * 0.6 * s, g = 0.12 + RND() * 0.08;
@@ -361,7 +489,8 @@ function explosion(X, Y, Z, size, near) {
   for (let i = 0; i < [16, 26, 40][n - 1]; i++) { const a = RND() * 6.28, b = (RND() - 0.3) * 1.5, sp = 12 + RND() * 30;
     S.spark.spawn(X, Y, Z, Math.cos(a) * Math.cos(b) * sp, Math.sin(b) * sp, Math.sin(a) * Math.cos(b) * sp, 0.8 + RND() * 1.0, 0.22, 0.08, 1, 0.75, 0.3, 1, { grav: -9, drag: 1.4, str: 0.12, fin: 0.02 }); }
   S.ring.spawn(X, Y, Z, 0, 0, 0, 0.45, 0.4 * s, 3.4 * s, 1, 0.8, 0.5, 0.9, { sy: 1 });
-  if (Y < 12) { for (let i = 0; i < 2 + n * 2; i++) S.splash.spawn(X + (RND() - 0.5) * s, 0, Z + (RND() - 0.5) * s, 0, 0, 0, 1.6 + RND() * 0.8, 0.5 * s, (1.6 + RND() * 0.8) * s, 0.92, 0.95, 1, 0.9, { rx: 0, rz: 0, sy: 1.6, fin: 0.05 }); }
+  if (Y < 12 && SCN[st.scene].land) 塵(X, 2, Z, s * 1.6, 5, 2.5);
+  else if (Y < 12) { for (let i = 0; i < 2 + n * 2; i++) S.splash.spawn(X + (RND() - 0.5) * s, 0, Z + (RND() - 0.5) * s, 0, 0, 0, 1.6 + RND() * 0.8, 0.5 * s, (1.6 + RND() * 0.8) * s, 0.92, 0.95, 1, 0.9, { rx: 0, rz: 0, sy: 1.6, fin: 0.05 }); }
   st.boom = Math.max(st.boom, 0.3 * n); flashLight.position.set(X, Y + 2, Z);
   /* 近距離：火星、殘骸掠過座艙旁、畫面閃光與震動 */
   if (near < 140) { const k = 1 - near / 140, c = cam.position;
@@ -384,6 +513,7 @@ function handleEvents(state) {
     const e = ev[i]; if (!e) continue; const X = +e.x || 0, Y = +e.y || 0, Z = +e.z || 0, d = Math.hypot(X - c.x, Y - c.y, Z - c.z);
     switch (e.type) {
       case 'explode': explosion(X, Y, Z, e.size || 2, d); break;
+      case 'stomp': case 'burn': case 'roar': case 'emp': case 'phase': case 'partdown': case 'fall': 巨事件(e, X, Y, Z, d); break;
       case 'hit': spark(X, Y, Z, Math.max(0.6, Math.min(2, (e.size || 1)))); break;
       case 'hurt': st.red = 1; st.crack = Math.max(st.crack, 0.9); st.shake = Math.max(st.shake, 0.5 * (e.size || 1)); st.crackP = [(RND() - 0.5) * 1.1, (RND() - 0.2) * 0.9]; break;
       case 'splash': { const s = 2.5 * (e.size || 1); for (let k = 0; k < 4; k++) S.splash.spawn(X + (RND() - 0.5) * s, 0, Z + (RND() - 0.5) * s, 0, 0, 0, 1.4 + RND() * 0.6, 0.4 * s, (1.4 + RND() * 0.6) * s, 0.92, 0.95, 1, 0.9, { rx: 0, rz: 0, sy: 1.6, fin: 0.05 });
@@ -414,10 +544,10 @@ function trailPuff(key, x, y, z, step, life, s0, s1, g, a, dt) { /* 依移動距
 }
 function drawWorld(state, t, dt) {
   const foes = state.foes || [], c = cam.position;
-  for (const k in FOE_BATCH) B[k].begin(); B.prop.begin(); B.mslOwn.begin(); B.mslFoe.begin(); B.flame.begin(); B.glow.begin(); B.shot.begin();
+  for (const k in FOE_BATCH) B[k].begin(); B.prop.begin(); B.mslOwn.begin(); B.mslFoe.begin(); B.flame.begin(); B.glow.begin(); B.shot.begin(); B.shock.begin(); B.rock.begin();
   /* 敵機、艦艇 */
   for (let i = 0; i < foes.length; i++) {
-    const f = foes[i]; let def = FOE[f.type] || FOE.su35; if (EXTRA[def[0]] && !B[def[0]]) def = FOE.boss; /* 機甲模型沒載到：改用母艦模型，不會看不見 */ const file = def[0], sc = def[1], inst = B[file]; if (!inst || !f.q) continue;
+    const f = foes[i]; if (f.type === 'part' || f.type === 'titan') continue; let def = FOE[f.type] || FOE.su35; if (EXTRA[def[0]] && !B[def[0]]) def = FOE.boss; /* 機甲模型沒載到：改用母艦模型，不會看不見 */ const file = def[0], sc = def[1], inst = B[file]; if (!inst || !f.q) continue;
     const hit = Math.max(0, Math.min(1, +f.hit || 0)), y = file === '步行機甲' ? f.y - 38.5 + Math.abs(Math.sin((f.age || 0) * 1.6)) * 0.5 : file === '驅逐艦' ? (+f.y || 0) - (0.14 + Math.min(1, (+f.dead || 0) / 4) * 0.8) * SH.parts[file].box.max.y * sc : f.y; /* 船：吃水約一成半；擊沉時 4 秒沉下去 */
     poseMatrix(T.acM, f.x, y, f.z, f.q, sc); if (!inst.add(T.acM, 1, 1, 1, hit, 0)) continue;
     if (file === '飛行機甲') { const th = f.burner ? 1 : 0.45, fk = 0.85 + 0.15 * Math.sin(t * 47 + i); for (const sx of [-0.19, 0.19]) { T.m2.compose(T.v.set(sx, 0.3, -0.3), T.q.setFromAxisAngle(T.X, -0.45), T.s.set(0.1, 0.1, (0.28 + th * 0.55) * fk)); T.m.multiplyMatrices(T.acM, T.m2); B.flame.add(T.m, 1, 0.62, 0.3, 1); } T.v3.set(0, 0.25, -0.5).applyMatrix4(T.acM); trailPuff('j' + f.id, T.v3.x, T.v3.y, T.v3.z, 7, 1.6, 2, 7, 0.9, 0.22 + th * 0.15, dt); } /* 背部推進器 */
@@ -448,6 +578,7 @@ function drawWorld(state, t, dt) {
   for (let i = 0; i < fl.length; i++) { const f = fl[i]; const df = Math.hypot(f.x - c.x, f.y - c.y, f.z - c.z); if (df < 3) continue; const k = (1.4 + 0.4 * Math.sin(t * 40 + i * 3)) * THREE.MathUtils.smoothstep(df, 3, 18); /* 剛灑出、貼近鏡頭的熱焰彈縮小 */
     T.m.compose(T.v.set(f.x, f.y, f.z), T.q.identity(), T.s.set(k, k, k)); B.glow.add(T.m, 1, 0.9, 0.7, 1, 0);
     trailPuff('r' + f.id, f.x, f.y, f.z, 2.4, 2.4, 0.8, 3.6, 0.95, 0.5, dt); }
+  if (state.巨人) 畫巨人特效(state, t, dt);
   /* 子彈：曳光彈沿速度拉長（我方黃白、敵方紅橘） */
   const sh = state.shots || [];
   for (let i = 0; i < sh.length; i++) { const b = sh[i]; T.v2.set(b.vx || 0, b.vy || 0, b.vz || 0); const sp = T.v2.length(); if (sp < 1e-3) continue;
@@ -456,7 +587,7 @@ function drawWorld(state, t, dt) {
     if (b.own) B.shot.add(T.m, 1.6, 1.35, 0.8, 1); else B.shot.add(T.m, 1.6, 0.45, 0.2, 1); }
   /* 清掉已消失物件的尾煙紀錄 */
   if (st.frame % 30 === 0) for (const [k, p] of st.trail) if (st.frame - p.f > 20) st.trail.delete(k);
-  let tris = 0; for (const k in FOE_BATCH) { B[k].end(); tris += B[k].tris; } for (const k of ['prop', 'mslOwn', 'mslFoe', 'flame', 'glow', 'shot']) { B[k].end(); tris += B[k].tris; }
+  let tris = 0; for (const k in FOE_BATCH) { B[k].end(); tris += B[k].tris; } for (const k of ['prop', 'mslOwn', 'mslFoe', 'flame', 'glow', 'shot', 'shock', 'rock']) { B[k].end(); tris += B[k].tris; }
   return tris;
 }
 
@@ -472,7 +603,7 @@ function drawClouds(dt) {
   pn = 0; const c = cam.position, sc = SCN[st.scene], cx0 = Math.floor(c.x / CLOUD_CELL), cz0 = Math.floor(c.z / CLOUD_CELL), N = Math.ceil(CLOUD_R / CLOUD_CELL);
   let dens = 0; /* 鏡頭所在位置的雲濃度（穿雲白霧） */
   for (let iz = cz0 - N; iz <= cz0 + N; iz++) for (let ix = cx0 - N; ix <= cx0 + N; ix++) {
-    const gx = (ix + 0.5) * CLOUD_CELL, gz = (iz + 0.5) * CLOUD_CELL, dd = Math.hypot(gx - c.x, gz - c.z); if (dd > CLOUD_R + CLOUD_CELL) continue;
+    if (st.scene === 5 && Math.abs(ix + 0.5) < 1 && Math.abs(iz + 0.5) < 1) continue; /* 巨人身邊的雲另外排 */ const gx = (ix + 0.5) * CLOUD_CELL, gz = (iz + 0.5) * CLOUD_CELL, dd = Math.hypot(gx - c.x, gz - c.z); if (dd > CLOUD_R + CLOUD_CELL) continue;
     const h1 = hash(ix, iz), h2 = hash(ix + 17, iz - 5), h3 = hash(ix - 9, iz + 23);
     /* 積雲團：3～5 片，底平、頂圓；少數做成高聳積雲 */
     if (h1 < 0.5 * st.dens + 0.08) {
@@ -498,6 +629,7 @@ function drawClouds(dt) {
     if (!visible(x, h * 0.4, z, h)) continue;
     addPuff(x, h * 0.42, z, h * asp, h, 0.95, 0.9, 4 + (hash(i, 2) < 0.5 ? 1 : 0) + (hash(i, 5) < 0.5 ? 8 : 0) + 16);
     addPuff(x + Math.sin(a) * h * asp * 0.5, h * 0.22, z - Math.cos(a) * h * asp * 0.5, h * asp * 0.8, h * 0.5, 0.9, 0.85, (hash(i, 6) * 4 | 0) + 16); }
+  if (st.scene === 5 && st.巨) dens = Math.max(dens, 巨雲(c));
   PO.length = pn; for (let i = 0; i < pn; i++) PO[i] = i; PO.sort(pcmp);
   const I = B.puff; I.begin();
   for (let j = 0; j < pn; j++) { const k = PO[j] * 8; T.m.makeScale(PF[k + 3], PF[k + 4], 1); T.m.setPosition(PF[k], PF[k + 1], PF[k + 2]); I.add(T.m, PF[k + 5], PF[k + 5], PF[k + 5], PF[k + 6], PF[k + 7]); }
@@ -583,7 +715,8 @@ export function render(state, dt) {
   const ckO = st.ckGlb || st.ckJet; if (ckO) ckO.traverse(o => { if (o.material && o.material !== st.mfdMat) { o.material.color.setScalar(st.ckK ?? 1); o.material.envMapIntensity = 0.5 * (st.ckK ?? 1); } });
   st.boom = Math.max(0, st.boom - dt * 2.2); flashLight.intensity = Math.min(1.2, st.boom) * 60; /* 爆炸照亮附近物件：太強會把殘骸打成白片 */
   /* 海面跟著鏡頭（格點對齊，不影響波紋） */
-  sea.position.set(Math.round(cam.position.x / 50) * 50, 0, Math.round(cam.position.z / 50) * 50); sea.scale.set(SEA_HALF * 2, 1, SEA_HALF * 2); sea.updateMatrixWorld(true);
+  sea.position.set(Math.round(cam.position.x / 50) * 50, 0, Math.round(cam.position.z / 50) * 50); sea.scale.set(SEA_HALF * 2, 1, SEA_HALF * 2); sea.updateMatrixWorld(true); if (land && land.visible) { land.position.copy(sea.position); land.scale.copy(sea.scale); land.updateMatrixWorld(true); }
+  st.巨 = state.巨人 || null; 擺巨人(state);
   handleEvents(state);
   const mw = mslWarn(state); if (st.ckGlb && (st.t - (st.mfdT ?? -1) > 0.15 || st.t < st.mfdT || mw !== st.mfdW)) { st.mfdT = st.t; st.mfdW = mw; drawMFD(state); } /* 警告狀態一變就立即重畫 */
   if (p.firing && dt > 0) { /* 機砲：機首兩側砲口閃光（機砲不送事件，看 p.firing） */
@@ -599,7 +732,7 @@ export function render(state, dt) {
     T.v.set(sx * (0.5 + RND() * 0.5), -0.1 + RND() * 0.25, -(1.0 + RND() * 1.2)).applyQuaternion(T.q).add(cam.position);
     S.trail.spawn(T.v.x, T.v.y, T.v.z, 0, 0, 0, 0.35, 0.25, 0.9, 1.15, 1.15, 1.2, 0.35 * gv, { ex: 6 + (RND() < 0.5 ? 1 : 0), fin: 0.03 }); }
   /* 物件與特效（三角面預算：先算物件，再分給特效，座艙固定保留 3 萬） */
-  drawLand(state); const gp = drawWorld(state, t, dt) + 45000 * !!state.地形, ck = st.ckGlb ? st.ckGlb.userData.tris : st.ckJet ? SH.parts[st.jetKey].tris : 0;
+  drawLand(state); const gp = drawWorld(state, t, dt) + 45000 * !!state.地形 + (巨 && 巨.mesh.visible ? 45000 : 0) + 畫城鎮(state), ck = st.ckGlb ? st.ckGlb.userData.tris : st.ckJet ? SH.parts[st.jetKey].tris : 0;
   const bud = { v: Math.max(25000, TRI_BUDGET - gp - ck - 6000) };
   for (const k of ['spark', 'fire', 'ring', 'debris', 'smoke', 'splash', 'trail']) S[k].update(dt, 0, bud);
   drawClouds(dt);
