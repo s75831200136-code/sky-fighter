@@ -2,10 +2,13 @@
    不依賴 DOM 與 three（可在 node 模擬）；畫面由 座艙畫面.js（乙房）讀 state 來畫。規格見 任務/第四批_介面.md。
    座標：X 右、Y 上、Z 南；航向 0＝機頭朝 -Z；海面 Y=0；戰區半徑 1500、高度 20～500。四元數 [x,y,z,w]，順序同 three.js（Euler 'YXZ'）。 */
 
+import { 建地形, 高, 實心, 看得到, 法線, 穿拱, 撞拱, 空地, 中線, 盆地, 谷口, 半寬, 稜線 } from './座艙地形.js?v=20270102091544';
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const TAU = Math.PI * 2, DEG = Math.PI / 180;
 const wrap = a => a - TAU * Math.round(a / TAU);
-const R_FIELD = 1500, Y_MIN = 20, Y_MAX = 500;
+let R_FIELD = 1500; const Y_MIN = 20, Y_MAX = 500; /* 第五批：峽谷任務的範圍較大，開場時設定 */
+let TER = null, AC = { x: 0, z: 0, r: 1400 }, radT = 0, bumpT = 0, archN = 0; /* 地形、敵機活動中心、雷達照射秒數 */
+const los = (a, b) => !TER || 看得到(TER, a, b);
 const GUN_V = 380, GUN_LIFE = 0.85, GUN_RATE = 1 / 16;
 const LOCK_RANGE = 700, LOCK_CONE = 18 * DEG, LOCK_TIME = 1.2;
 const MAX_AIR = 5, MAX_ATK = 2, MAX_EMSL = 2;
@@ -49,6 +52,9 @@ const 敵 = {
   su57: { 名: 'Su-57 王牌', 英: 'SU-57', hp: 55, r: 3.8, spd: 63, turn: 0.92, gun: 1.25, msl: 1.6, w: 4, boom: 2, ace: 1 },
   tu95: { 名: 'Tu-95', 英: 'TU-95', hp: 80, r: 9, spd: 34, turn: 0.22, gun: 0.6, msl: 0, w: 6, boom: 3 },
   destroyer: { 名: '驅逐艦', 英: 'DDG', hp: 95, r: 13, spd: 6, turn: 0.05, gun: 1, msl: 1, w: 4, boom: 3, sea: 1 },
+  walker: { 名: '步行機甲', 英: 'WALKER', hp: 60, r: 26, spd: 0, turn: 0.9, gun: 1, msl: 1, w: 5, boom: 3, mech: 1 },
+  flymech: { 名: '飛行機甲', 英: 'AERO-MECH', hp: 340, r: 13, spd: 70, turn: 2, gun: 1, msl: 1, w: 6, boom: 4, mech: 1, boss: 1 },
+  space: { 名: '空天戰機', 英: 'AEROSPACE', hp: 190, r: 8, spd: 66, turn: 0.8, gun: 1.3, msl: 1.5, w: 4, boom: 4, ace: 1, boss: 1 },
   boss: { 名: '天穹級母艦', 英: 'CARRIER', hp: 520, r: 34, spd: 22, turn: 0.12, gun: 1.4, msl: 1.4, w: 0, boom: 4, boss: 1 }
 };
 const 難度 = { 一般: { hp: 0.9, dmg: 0.82, acc: 0.9, fire: 0.9 }, 老手: { hp: 1.12, dmg: 1, acc: 1.1, fire: 1 }, 王牌: { hp: 1.5, dmg: 1.3, acc: 1.4, fire: 1.25 } };
@@ -56,13 +62,12 @@ const 難度 = { 一般: { hp: 0.9, dmg: 0.82, acc: 0.9, fire: 0.9 }, 老手: { 
 /* ───────── 任務 ───────── */
 /* 波次：need＝前面各波剩下 ≤ need 架（必要目標）時出現；foes：[種類, 數量, 選項]；opt.esc＝護衛同波第一架 */
 export const 任務表 = [
-  { 名稱: '晴空攔截', 英: 'OP.1 CLEAR SKY', scene: 0, 限時: 480, 說明: '攔截來襲的無人機群與 Su-35 編隊', 開場: 'AWACS：不明機群接近，全數擊落',
+  { 名稱: '機甲來襲', 英: 'OP.1 STEEL GIANT', scene: 0, 限時: 480, 說明: '大型飛行機甲現身！擊退先鋒機、清掉護衛，再擊破機甲首領', 開場: 'AWACS：正前方出現人形目標……那是機甲！',
     waves: [
-      { need: 0, foes: [['drone', 4]], radio: '無人機群，正前方' },
-      { need: 1, foes: [['su35', 2]], radio: 'Su-35 編隊進入空域，注意後方' },
-      { need: 0, foes: [['drone', 3], ['su35', 1]], radio: '第二批機群接近' },
-      { need: 1, foes: [['su35', 2], ['drone', 2]], radio: '敵增援 Su-35 與無人機' },
-      { need: 0, foes: [['su35', 3]], radio: 'Su-35 三機編隊，最後一批' }
+      { need: 0, front: 1, foes: [['flymech', 1, { hp: 110, sub: 1 }]], radio: '飛行機甲先鋒，正前方！' },
+      { need: 0, foes: [['drone', 4]], radio: '機甲放出無人機群' },
+      { need: 1, foes: [['su35', 2], ['drone', 1]], radio: 'Su-35 護衛機進入空域，注意後方' },
+      { need: 0, foes: [['flymech', 1]], radio: '警告：機甲首領出現！擊破它' }
     ] },
   { 名稱: '夕陽護航戰', 英: 'OP.2 SUNSET ESCORT', scene: 1, 限時: 540, 說明: '擊落 Tu-95 轟炸機編隊與護衛，擊沉海上驅逐艦', 開場: 'AWACS：轟炸機編隊與護衛接近，艦隊在下方',
     waves: [
@@ -75,6 +80,21 @@ export const 任務表 = [
       { need: 0, foes: [['su35', 2]], radio: '前哨 Su-35，先清掉' },
       { need: 0, foes: [['su57', 2, { ace: 1 }]], radio: '警告：Su-57 王牌兩架，小心纏鬥' },
       { need: 0, foes: [['boss', 1]], radio: '空中母艦出現！擊破它' }
+    ] },
+  { 名稱: '峽谷突襲', 英: 'OP.4 CANYON RUN', scene: 3, 地形: '峽谷', 限時: 540, 說明: '貼著山壁穿過峽谷、鑽過石拱，擊破步行機甲，在盆地決戰飛行機甲', 開場: 'AWACS：壓低飛進峽谷，高過山壁會被雷達照到',
+    waves: [
+      { need: 0, foes: [['drone', 3, { run: 1 }]], radio: '無人機沿河谷逃逸，追上去' },
+      { need: 1, foes: [['walker', 1], ['drone', 2, { run: 1 }]], radio: '警告：前方河道有步行機甲！' },
+      { need: 1, foes: [['walker', 2]], radio: '兩台步行機甲擋路' },
+      { need: 0, foes: [['su35', 2, { run: 1 }]], radio: 'Su-35 鑽進峽谷，別跟丟' },
+      { need: 0, foes: [['flymech', 1, { hp: 230 }]], radio: '警告：機甲首領在盆地，擊破它' }
+    ] },
+  { 名稱: '雪峰追擊', 英: 'OP.5 FROZEN PEAKS', scene: 4, 地形: '雪峰', 限時: 600, 說明: '在高山之間纏鬥，用山壁擋掉飛彈，最後擊落空天戰機', 開場: 'AWACS：山區作戰，注意高度，山壁可以擋飛彈',
+    waves: [
+      { need: 0, foes: [['su35', 2]], radio: 'Su-35 從山後接近' },
+      { need: 1, foes: [['drone', 4]], radio: '無人機群翻過山脊' },
+      { need: 0, foes: [['su57', 1, { ace: 1 }], ['su35', 1]], radio: '警告：Su-57 王牌在山區' },
+      { need: 0, foes: [['space', 1], ['drone', 2]], radio: '警告：空天戰機俯衝而下！' }
     ] }
 ];
 
@@ -83,9 +103,9 @@ const state = {
   mode: 'pause', t: 0, scene: 0, task: 0, diff: '一般',
   p: { jet: 'f16', x: 0, y: 220, z: 700, q: [0, 0, 0, 1], spd: 55, throttle: 0.6, burner: false, g: 1, hp: 100, maxHp: 100, inv: 0, firing: false,
     yaw: 0, pitch: 0, roll: 0, vx: 0, vy: 0, vz: -55, alive: true, fov: 62, shake: 0, dmg: 0, brake: false, msl: 40, flr: 8, gun: 1200 },
-  foes: [], shots: [], missiles: [], flares: [],
+  foes: [], shots: [], missiles: [], flares: [], items: [], 地形: null,
   lock: { id: 0, k: 0 }, events: [],
-  hud: { tgt: 0, lead: null, warn: { msl: 0, low: 0, out: 0, high: 0 }, obj: '', radio: [], inc: [], mPerU: 6 }, /* mPerU：每世界單位幾公尺（HUD 距離與雷達共用） */
+  hud: { tgt: 0, lead: null, way: null, warn: { msl: 0, low: 0, out: 0, high: 0, ter: 0, rad: 0 }, obj: '', radio: [], inc: [], mPerU: 6 }, /* mPerU：每世界單位幾公尺（HUD 距離與雷達共用） */
   stats: { kills: 0, 擊落分: 0, boss: 0, su57: 0, su: 0, hurt: 0, t0: 0 },
   end: null, result: null
 };
@@ -114,13 +134,16 @@ function sound3(n, x, y, z, a) {
 function start(o = {}) {
   opt = o; sfx = o.sfx || {}; keys = o.keys || new Set(); bot = !!o.bot; god = !!o.god; invertY = !!o.invert;
   seed = (o.seed >>> 0) || ((Date.now() ^ 0x9e3779b9) >>> 0) || 1;
+  nid = 1; side = 1; botExt = 0;
   const task = clamp(o.task | 0, 0, 任務表.length - 1), T = 任務表[task];
   state.task = task; state.scene = T.scene; state.diff = 難度[o.diff] ? o.diff : '一般';
   state.mode = 'play'; state.t = 0; state.end = null; state.result = null;
   state.foes.length = 0; state.shots.length = 0; state.missiles.length = 0; state.flares.length = 0; state.events.length = 0;
   state.lock.id = 0; state.lock.k = 0;
-  const h = state.hud; h.tgt = 0; h.lead = null; h.radio.length = 0; h.inc.length = 0; Object.assign(h.warn, { msl: 0, low: 0, out: 0, high: 0 });
-  Object.assign(state.stats, { kills: 0, 擊落分: 0, boss: 0, su57: 0, su: 0, hurt: 0, t0: 0 });
+  const h = state.hud; h.tgt = 0; h.lead = null; h.radio.length = 0; h.inc.length = 0; Object.assign(h.warn, { msl: 0, low: 0, out: 0, high: 0, ter: 0, rad: 0 }); h.way = null;
+  Object.assign(state.stats, { kills: 0, 擊落分: 0, boss: 0, su57: 0, su: 0, hurt: 0, t0: 0, 石拱: 0, 首領種: [] });
+  TER = T.地形 && o.無地形 !== true ? 建地形(T.地形) : null; state.地形 = TER; state.items = TER ? TER.items : []; radT = bumpT = 0;
+  const 谷 = TER && TER.kind === '峽谷'; R_FIELD = 谷 ? 2420 : 1500; AC = 谷 ? { x: 盆地.x, z: 盆地.z, r: 620 } : { x: 0, z: 0, r: 1400 };
   /* 座機：沿用機型數值與永久升級（機砲、飛彈、裝甲、機動；炸彈升級改成熱焰彈數） */
   const B = o.機型 || {}, u = o.升級 || {}, q = k => clamp(u[k] | 0, 0, 5);
   J = {
@@ -134,10 +157,11 @@ function start(o = {}) {
   const p = state.p;
   Object.assign(p, { jet: o.jet || 'f16', x: 0, y: 220, z: 900, yaw: 0, pitch: 0, roll: 0, spd: 55, throttle: 0.6, burner: false, brake: false, g: 1,
     maxHp: 100 + 15 * J.armor, inv: 2, firing: false, alive: true, fov: baseFov(), shake: 0, dmg: 0, msl: 60, flr: J.flr, gun: 1500 });
-  p.hp = p.maxHp; setQ(p.q, 0, 0, 0); basis(p, PB); p.vx = 0; p.vy = 0; p.vz = -p.spd;
+  if (谷) { p.z = 2060; p.x = 中線(p.z); p.y = 80; p.yaw = yawTo(中線(1960) - p.x, -100); } else if (TER) p.y = 260;
+  p.hp = p.maxHp; setQ(p.q, 0, p.yaw, 0); basis(p, PB); p.vx = PB.f[0] * p.spd; p.vy = 0; p.vz = PB.f[2] * p.spd;
   yawV = pitV = keyX = keyY = 0; waveI = 0; queue.length = 0; flrRe = 20; reGunF = false; gunRe = 0; mslRe = 25; frozen = null; latch.msl = latch.flr = -9;
   noise = o.noise && o.noise.deg >= 0 ? { deg: +o.noise.deg, delay: Math.max(0, o.noise.delay | 0), s: (o.noise.seed >>> 0) || 7 } : null; nzT = 0; nzY = nzP = 0; nzQ.length = 0; fireT = 0; mslT = 0; flrT = 0; mslEdge = flrEdge = false; beepT = alarmT = pullT = 0; lockedOnce = 0; atkT = 0; endT = 0; flashHurt = 0; lastLockId = 0;
-  radio(T.開場); nextWave();
+  radio(T.地形 && !TER ? 'AWACS：改飛空曠空域，沒有山壁掩護，小心飛彈' : T.開場); nextWave();
   call('engine', 0.6, false);
   return state;
 }
@@ -148,19 +172,29 @@ const req = f => !f.opt && !f.dead; /* 必要目標（母艦放出的無人機�
 function nextWave() {
   const W = 任務表[state.task].waves; if (waveI >= W.length) return;
   const w = W[waveI++]; if (w.radio) radio(w.radio, /警告|母艦/.test(w.radio));
-  const p = state.p, a0 = p.yaw + rr(-0.9, 0.9), d0 = rr(850, 1050);
+  const p = state.p, a0 = p.yaw + (w.front ? 0 : rr(-0.9, 0.9)), d0 = rr(850, 1050);
   let cx = p.x - Math.sin(a0) * d0, cz = p.z - Math.cos(a0) * d0; const k = Math.hypot(cx, cz); if (k > 1250) { cx *= 1250 / k; cz *= 1250 / k; }
+  if (TER && TER.kind === '峽谷') { cx = null; }
   let lead = null, n = 0;
-  for (const [type, cnt, o] of w.foes) for (let i = 0; i < cnt; i++) { queue.push({ type, o: o || {}, cx, cz, i: n++, lead: () => lead, setLead: f => { if (!lead) lead = f; } }); }
+  for (const [type, cnt, o] of w.foes) for (let i = 0; i < cnt; i++) { queue.push({ type, o: o || {}, cx, cz, i: w.front ? 1 : n++, lead: () => lead, setLead: f => { if (!lead) lead = f; } }); }
 }
 function airCount() { let n = 0; for (const f of state.foes) if (!f.dead && !敵[f.type].sea) n++; return n; }
 function spawnQueued() {
   while (queue.length) {
     const s = queue[0], T = 敵[s.type];
     if (!T.sea && airCount() >= MAX_AIR) return;
-    queue.shift(); const f = spawn(s.type, s.cx + (s.i % 3 - 1) * 60, s.cz + Math.floor(s.i / 3) * 60, s.o);
+    queue.shift(); if (s.cx === null) { const q = 谷位(s.i); spawn(s.type, q[0], q[1], s.o); continue; }
+    const f = spawn(s.type, s.cx + (s.i % 3 - 1) * 60, s.cz + Math.floor(s.i / 3) * 60, s.o);
     if (s.type === 'tu95') s.setLead(f); else if (s.o.esc && s.lead()) f.esc = s.lead().id;
   }
+}
+/* 峽谷：敵人出現在河谷前方；前面已經是盆地就出現在盆地裡、離玩家較遠的一側 */
+function 谷位(i) {
+  const p = state.p, z = p.z - 480 - i * 70, ok = (x, z) => 空地(TER, x, z, 34) && !state.foes.some(f => f.type === 'walker' && !f.dead && Math.hypot(f.x - x, f.z - z) < 75);
+  if (z > 谷口 + 40) { for (const o of i % 2 ? [30, 0, -30] : [-30, 0, 30]) if (ok(中線(z) + o, z)) return [中線(z) + o, z]; return [中線(z), z]; }
+  const a = (p.z > 谷口 ? Math.PI * 1.5 : Math.atan2(盆地.z - p.z, 盆地.x - p.x)) + (i - 1) * 0.5;
+  for (const r of [260, 330, 180]) for (let k = 0; k < 16; k++) { const b = a + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.39, x = 盆地.x + Math.cos(b) * r, z = 盆地.z + Math.sin(b) * r; if (ok(x, z)) return [x, z]; } /* 落腳處要是空地，不能在岩山裡 */
+  return [盆地.x, 盆地.z];
 }
 function spawn(type, x, z, o = {}) {
   const T = 敵[type], D = 難度[state.diff], p = state.p;
@@ -169,7 +203,11 @@ function spawn(type, x, z, o = {}) {
     wx: 0, wz: 0, burst: 0, flrCd: 0, shotT: -9, opt: !!o.opt, dead: 0, esc: 0, age: 0, phase: 0, ciws: 0, launchT: 6 };
   if (type === 'tu95') { f.yaw = yawTo(-x, -z) + rr(-0.4, 0.4); f.y = 260; }
   if (type === 'destroyer') f.yaw = rr(-3, 3);
-  f.maxHp = f.hp = Math.round(T.hp * D.hp);
+  f.sub = o.sub ? 1 : 0; if (f.sub) f.boss = false; f.run = o.run ? 1 : 0;
+  if (type === 'walker') { f.y = 38; f.gunT = rr(1.5, 3); f.mslT = rr(5, 9); }
+  if (type === 'flymech') { f.y = clamp(p.y + 40, 120, 330); f.mslT = rr(5, 8); f.gunT = 2.5; f.dash = rr(4, 6); }
+  if (f.run) f.y = rr(70, 120); else if (TER && !T.sea && type !== 'walker') f.y = Math.max(f.y, 高(TER, x, z) + 60);
+  f.maxHp = f.hp = Math.round((o.hp || T.hp) * D.hp);
   setQ(f.q, f.pitch, f.yaw, f.roll); state.foes.push(f);
   return f;
 }
@@ -224,7 +262,8 @@ function updPlayer(dt, I) {
   p.pitch = clamp(p.pitch + pr * dt, -62 * DEG, 62 * DEG);
   setQ(p.q, p.pitch, p.yaw, p.roll); basis(p, PB);
   p.vx = PB.f[0] * p.spd; p.vy = PB.f[1] * p.spd; p.vz = PB.f[2] * p.spd;
-  p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+  const x0 = p.x, y0 = p.y, z0 = p.z; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+  if (bumpT > 0) bumpT -= dt; if (TER) updTerrain(dt, x0, y0, z0);
   const rr2 = Math.hypot(p.x, p.z); if (rr2 > R_FIELD + 300) { p.x *= (R_FIELD + 300) / rr2; p.z *= (R_FIELD + 300) / rr2; }
   if (p.y > Y_MAX + 40) p.y = Y_MAX + 40;
   /* G 值：轉彎與俯仰的角速度 */
@@ -241,6 +280,41 @@ function updPlayer(dt, I) {
   call('engine', p.throttle, p.burner);
 }
 
+/* ───────── 山壁：碰撞、警告、雷達、石拱、補給 ───────── */
+function updTerrain(dt, x0, y0, z0) {
+  const p = state.p, h = state.hud, 谷 = TER.kind === '峽谷';
+  if (實心(TER, p.x, p.y, p.z, 2.5)) {
+    const g = 高(TER, p.x, p.z), top = g - p.y;
+    const A = 撞拱(TER, p.x, p.y, p.z); let dn = 99, up = 99;
+    if (A) for (let k = 2; k <= 46; k += 2) { if (dn > 90 && p.y - k > 22 && !實心(TER, p.x, p.y - k, p.z, 2.5)) dn = k; if (up > 90 && !實心(TER, p.x, p.y + k, p.z, 2.5)) up = k; } /* 石拱頂：找最近的空隙，往下或往上脫離 */
+    const first = bumpT <= 0; bumpT = Math.max(bumpT, 0.45); /* 一直貼著同一面牆只算一次傷害 */
+    if (first) { bumpT = 0.7; ev('hit', p.x, p.y, p.z, 2); call('boom', 1, 0, 0); hurt(20 * 難度[state.diff].dmg, p.x, p.y, p.z, 'wall'); radio('擦撞山壁！', true); }
+    if (p.alive) { const n = 法線(TER, p.x, p.y, p.z);
+      if (A && Math.min(dn, up) < 90) { if (dn <= up) { p.y -= dn + 3; p.pitch = Math.min(p.pitch, -8 * DEG); } else { p.y += up + 3; p.pitch = Math.max(p.pitch, 10 * DEG); } }
+      else if (top > 0 && top < 14) { p.y = g + 3; p.pitch = Math.max(p.pitch, 12 * DEG); } /* 差一點就越過：順勢滑過稜線 */
+      else { /* 彈開：退回上一步，機頭轉到沿著山壁的方向（離牆 15 度） */
+        let dx = -Math.sin(p.yaw), dz = -Math.cos(p.yaw); const k = dx * n[0] + dz * n[1]; if (k < 0) { dx -= n[0] * k; dz -= n[1] * k; }
+        let L = Math.hypot(dx, dz); if (L < 0.2) { dx = -n[1]; dz = n[0]; if (谷 && dz * (z0 > 谷口 ? -1 : 1) < 0) { dx = -dx; dz = -dz; } L = 1; }
+        p.yaw = yawTo(dx / L + n[0] * 0.27, dz / L + n[1] * 0.27); p.x = x0 + n[0] * 3; p.y = y0; p.z = z0 + n[1] * 3; if (實心(TER, p.x, p.y, p.z, 2.5)) p.y = Math.max(p.y, 高(TER, p.x, p.z) + 3); }
+      yawV = pitV = 0; setQ(p.q, p.pitch, p.yaw, p.roll); basis(p, PB); p.vx = PB.f[0] * p.spd; p.vy = PB.f[1] * p.spd; p.vz = PB.f[2] * p.spd; }
+  }
+  /* 前方 1.6 秒內會撞山：警告（只提醒，不搶操控） */
+  h.warn.ter = 0; for (let t = 0.4; t <= 1.6; t += 0.3) if (實心(TER, p.x + p.vx * t, p.y + p.vy * t, p.z + p.vz * t, 2)) { h.warn.ter = 1; break; }
+  if (h.warn.ter && p.alive && (pullT -= dt) <= 0) { pullT = 0.8; call('pullUp'); }
+  /* 峽谷：高過稜線太久就被雷達照到，地面飛彈升空；降回谷裡山壁會擋掉 */
+  const up = 谷 && p.z > 谷口 && p.y > 稜線 && !state.end; h.warn.rad = up ? 1 : 0;
+  if (up) { radT += dt; if (radT > 3) { radT = -2.5; 地面飛彈(); } } else radT = Math.min(0, radT + dt);
+  for (const A of TER.arch) if (!A.got && 穿拱(TER, x0, z0, p.x, p.y, p.z) === A) { A.got = 1; state.stats.石拱++; p.hp = Math.min(p.maxHp, p.hp + 10); p.dmg = clamp(1 - p.hp / p.maxHp, 0, 1); p.flr = Math.min(J.flr + 2, p.flr + 1); radio('穿越石拱！機體 +10、熱焰彈 +1'); call('lockOn'); }
+  for (const it of state.items) if (!it.got && Math.abs(it.z - p.z) < 20 && Math.hypot(it.x - p.x, it.y - p.y, it.z - p.z) < 20) { it.got = 1; if (it.type === 'fix') { p.hp = Math.min(p.maxHp, p.hp + 30); p.dmg = clamp(1 - p.hp / p.maxHp, 0, 1); radio('取得維修：機體 +30'); } else { p.msl = Math.min(80, p.msl + 10); p.gun = Math.min(2000, p.gun + 400); radio('取得彈藥：飛彈 +10、機砲 +400'); } call('lockOn'); }
+  if (谷 && p.z > 谷口) { const z = p.z - 260; h.way = h.way || [0, 0, 0]; h.way[0] = z > 谷口 ? 中線(z) : 盆地.x; h.way[1] = 72; h.way[2] = z; } else h.way = null;
+}
+function 地面飛彈() {
+  let n = 0; for (const m of state.missiles) if (!m.own) n++; if (n >= MAX_EMSL || !state.p.alive) return;
+  const p = state.p, x = p.x + PB.f[0] * 420, z = p.z + PB.f[2] * 420, y = 高(TER, x, z) + 6, d = Math.hypot(p.x - x, p.y - y, p.z - z) || 1;
+  const m = { id: nid++, own: false, x, y, z, q: [0, 0, 0, 1], vx: (p.x - x) / d * 50, vy: (p.y - y) / d * 50 + 25, vz: (p.z - z) / d * 50, tgt: -1, fid: 0, flare: 0, life: 8, turn: 1.3, v: 50, vmax: 125, dmg: 18 * 難度[state.diff].dmg, age: 0 };
+  state.missiles.push(m); ev('fire', x, y, z, 1, { own: false, missile: m.id }); radio('雷達照射！飛彈來襲，降回峽谷', true); sound3('missile', x, y, z);
+}
+
 /* ───────── 鎖定、前置量 ───────── */
 function updLock(dt) {
   const p = state.p, L = state.lock, h = state.hud;
@@ -248,6 +322,7 @@ function updLock(dt) {
   for (const f of state.foes) {
     if (f.dead) continue;
     const dx = f.x - p.x, dy = f.y - p.y, dz = f.z - p.z, d = Math.hypot(dx, dy, dz), a = angTo(PB.f, dx, dy, dz);
+    if (TER && a < 0.6 && !los(p, f)) continue; /* 山壁後面看不到：不能鎖定 */
     const sc = f.id === L.id ? a - 0.05 : a; /* 已在鎖的目標優先保留 */
     if (d < LOCK_RANGE && a < LOCK_CONE && sc < bestA) { best = f; bestA = sc; }
     const s = a * 900 + d * 0.3; if (a < 0.6 && s < nearS) { near = f; nearS = s; }
@@ -303,7 +378,7 @@ function updWeapons(dt, I) {
   if (mPress && mslT <= 0 && p.msl > 0) {
     mslT = 0.4; p.msl--; side = -side; latch.msl = -9;
     const L = state.lock; let tgt = L.k >= 1 ? L.id : 0, weak = false;
-    if (!tgt) { let bestA = 8 * DEG; for (const f of state.foes) { if (f.dead) continue; const a = angTo(PB.f, f.x - p.x, f.y - p.y, f.z - p.z); if (a < bestA && dist3(f, p) < LOCK_RANGE) { bestA = a; tgt = f.id; weak = true; } } }
+    if (!tgt) { let bestA = 8 * DEG; for (const f of state.foes) { if (f.dead) continue; const a = angTo(PB.f, f.x - p.x, f.y - p.y, f.z - p.z); if (a < bestA && dist3(f, p) < LOCK_RANGE && los(p, f)) { bestA = a; tgt = f.id; weak = true; } } }
     const x = p.x + PB.r[0] * side * 1.6 - PB.u[0] * 0.7, y = p.y + PB.r[1] * side * 1.6 - PB.u[1] * 0.7, z = p.z + PB.r[2] * side * 1.6 - PB.u[2] * 0.7;
     const m = { id: nid++, own: true, x, y, z, q: [0, 0, 0, 1], vx: p.vx, vy: p.vy - 3, vz: p.vz, tgt, flare: 0, life: 7, turn: weak ? J.mslTurn * 0.55 : J.mslTurn, v: p.spd + 10, vmax: J.mslV, dmg: J.msl, age: 0 };
     state.missiles.push(m); ev('fire', x, y, z, 1, { own: true, missile: m.id });
@@ -341,6 +416,7 @@ function steer(f, tx, ty, tz, turn, dt, pmax) {
 function moveFoe(f, dt) {
   f.vx = -Math.sin(f.yaw) * Math.cos(f.pitch) * f.spd; f.vy = Math.sin(f.pitch) * f.spd; f.vz = -Math.cos(f.yaw) * Math.cos(f.pitch) * f.spd;
   f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
+  if (TER && !f.dead && !敵[f.type].sea) { const g = Math.max(高(TER, f.x, f.z), 高(TER, f.x + f.vx * 0.15, f.z + f.vz * 0.15)) + 10; if (f.y < g) { f.y = g; f.vy = Math.max(0, f.vy); f.pitch = Math.max(f.pitch, 0.15); } } /* 機腹不進山 */
   setQ(f.q, f.pitch, f.yaw, f.roll);
 }
 /* 分配攻擊權：同時最多 2 架攻擊玩家；玩家咬住某架時，它的僚機優先來解圍（互相掩護） */
@@ -348,7 +424,7 @@ function assignRoles() {
   const p = state.p, c = [];
   let chased = null, chasedD = 1e9;
   for (const f of state.foes) {
-    if (f.dead || 敵[f.type].sea || f.boss || f.type === 'tu95') continue;
+    if (f.dead || 敵[f.type].sea || f.run || 敵[f.type].mech || f.type === 'boss' || f.type === 'tu95') continue;
     const d = dist3(f, p), a = angTo(PB.f, f.x - p.x, f.y - p.y, f.z - p.z);
     if (d < 450 && a < 0.5 && d < chasedD) { chased = f; chasedD = d; }
     c.push(f);
@@ -364,8 +440,8 @@ function assignRoles() {
 }
 function updFoe(f, dt) {
   const T = 敵[f.type], D = 難度[state.diff], p = state.p;
-  f.age += dt; if (f.hit > 0) f.hit -= dt;
-  if (f.dead) { f.dead += dt; if (T.sea) { f.y -= 1.2 * dt; f.pitch += 0.02 * dt; } else { f.y -= 20 * dt; f.roll += 1.5 * dt; } if (f.boss && rnd() < dt * 4) sound3('boom', f.x, f.y, f.z, 3); /* 母艦連環爆炸的畫面由 座艙畫面.js 自己加，這裡只放聲音 */ moveFoe(f, dt); return; }
+  f.age += dt; if (f.type === 'walker' && (f.dead || state.end)) { f.vx = f.vy = f.vz = 0; f.spd = 0; if (f.dead) { f.dead += dt; f.y -= 5 * dt; f.roll += 0.3 * dt; } setQ(f.q, 0, f.yaw, f.roll); if (f.dead && rnd() < dt * 4) sound3('boom', f.x, f.y, f.z, 2); return; } if (f.hit > 0) f.hit -= dt;
+  if (f.dead) { f.dead += dt; if (T.sea) { f.y -= 1.2 * dt; f.pitch += 0.02 * dt; } else { f.y -= (f.type === 'walker' ? 5 : 20) * dt; f.roll += (敵[f.type].mech ? 0.35 : 1.5) * dt; } if ((f.boss || 敵[f.type].mech) && rnd() < dt * 4) sound3('boom', f.x, f.y, f.z, 3); /* 母艦連環爆炸的畫面由 座艙畫面.js 自己加，這裡只放聲音 */ moveFoe(f, dt); return; }
   if (state.end) { if (!T.sea) { f.roll *= 0.97; if (f.y < 60) f.pitch = Math.min(0.2, f.pitch + dt * 0.5); } moveFoe(f, dt); if (T.sea) f.y = 0; return; } /* M2：勝負已定，敵機只照原方向飛，不再攻擊 */
   f.aiT -= dt; f.gunT -= dt; f.mslT -= dt;
   const dx = p.x - f.x, dy = p.y - f.y, dz = p.z - f.z, d = Math.hypot(dx, dy, dz);
@@ -373,6 +449,9 @@ function updFoe(f, dt) {
   const aOff = angTo(TB.f, dx, dy, dz); /* 玩家在它機頭前方的角度 */
   const behind = angTo(PB.f, f.x - p.x, f.y - p.y, f.z - p.z) < 0.35 && d < 420; /* 玩家咬住它 */
   let tx = f.x + TB.f[0] * 100, ty = f.y, tz = f.z + TB.f[2] * 100, turn = T.turn, spd = T.spd;
+  if (f.run) { if (f.z > 谷口 - 60) { runFoe(f, dt); return; } f.run = 0; f.ai = 'patrol'; f.aiT = rr(1, 3); } /* 進盆地後改用一般空戰 */
+  if (f.type === 'walker') { walkFoe(f, dt, d); return; }
+  if (f.type === 'flymech') { mechFoe(f, dt, d); return; }
   if (T.sea) { /* 驅逐艦：慢慢航行，防空砲＋艦對空飛彈 */
     tx = f.x - Math.sin(f.yaw) * 100; tz = f.z - Math.cos(f.yaw) * 100; ty = 0;
     if (Math.hypot(f.x, f.z) > 1200) { tx = 0; tz = 0; }
@@ -381,7 +460,7 @@ function updFoe(f, dt) {
     if (d < 950 && f.mslT <= 0) { f.mslT = enemyMissile(f) ? rr(14, 19) / D.fire : 0.5; } /* 修正2：被攻擊名額擋下時不重設冷卻，0.5 秒後再試 */
     return;
   }
-  if (f.boss) { /* 空中母艦：繞戰區中心大圈，防空砲、飛彈、放出無人機 */
+  if (f.type === 'boss') { /* 空中母艦：繞戰區中心大圈，防空砲、飛彈、放出無人機 */
     const a = Math.atan2(f.z, f.x) + 0.35; tx = Math.cos(a) * 520; tz = Math.sin(a) * 520; ty = 320;
     steer(f, tx, ty, tz, turn, dt, 0.1); f.spd = spd; moveFoe(f, dt);
     const k = f.hp / f.maxHp; f.phase = k > 0.66 ? 0 : k > 0.33 ? 1 : 2;
@@ -424,11 +503,44 @@ function updFoe(f, dt) {
     else { const a = f.age * 0.18 + f.id; tx = p.x + Math.cos(a) * 520; ty = clamp(p.y + 60, 120, 420); tz = p.z + Math.sin(a) * 520; }
   }
   if (f.y < 70) ty = Math.max(ty, 160); if (f.y > 470) ty = Math.min(ty, 300);
-  const rc = Math.hypot(f.x, f.z); if (rc > 1400) { tx = 0; tz = 0; }
+  const rc = Math.hypot(f.x - AC.x, f.z - AC.z); if (rc > AC.r) { tx = AC.x; tz = AC.z; }
+  if (TER) { let g = 0; const sx = -Math.sin(f.yaw) * f.spd, sz = -Math.cos(f.yaw) * f.spd; for (let k = 0; k <= 4; k++) g = Math.max(g, 高(TER, f.x + sx * k, f.z + sz * k)); if (g > 0) ty = Math.max(ty, g + 50); const h0 = 高(TER, f.x, f.z) + 12; if (f.y < h0) f.y += Math.min(h0 - f.y, 90 * dt); } /* 提前 4 秒看山，翻越或爬升 */
   steer(f, tx, ty, tz, turn, dt, 0.6);
   f.spd += (spd - f.spd) * Math.min(1, dt * 1.5); moveFoe(f, dt);
   if (f.y < 25) f.y = 25;
 }
+/* 峽谷裡逃逸的敵機：沿河谷中線蛇行，和玩家保持 230 左右的距離；被超過就到前方再出現 */
+function runFoe(f, dt) {
+  const p = state.p; if (f.z > p.z + 160) { const q = 谷位(1); f.x = q[0]; f.z = q[1]; }
+  const gap = p.z - f.z, tz = f.z - 90, tx = 中線(tz) + Math.sin(f.age * 0.9 + f.id * 2) * 42, ty = clamp(88 + Math.sin(f.age * 0.7 + f.id) * 38, 50, 170);
+  f.spd += (clamp(56 + (220 - gap) * 0.16, 30, 92) - f.spd) * Math.min(1, dt * 1.5); f.burner = f.spd > 62; steer(f, tx, ty, tz, 1.8, dt, 0.5); moveFoe(f, dt);
+}
+/* 步行機甲：站在河道中央，面向玩家，旋轉砲連射＋肩上飛彈；被飛過就在前方再攔一次 */
+function walkFoe(f, dt, d) {
+  const p = state.p, D = 難度[state.diff]; if (TER && f.z > p.z + 240 && p.vz < 0 && p.z > 谷口) { const q = 谷位(f.id % 2); f.x = q[0]; f.z = q[1]; }
+  const dy = wrap(yawTo(p.x - f.x, p.z - f.z) - f.yaw); f.yaw = wrap(f.yaw + clamp(dy * 2, -0.9, 0.9) * dt); f.roll = Math.sin(f.age * 1.6) * 0.025; f.pitch = 0; f.vx = f.vy = f.vz = 0; setQ(f.q, 0, f.yaw, f.roll);
+  if (d < 500 && f.gunT <= 0 && los(f, p)) { if (f.burst <= 0) f.burst = 6; f.burst--; f.gunT = f.burst > 0 ? 0.13 : rr(2, 3) / D.fire; aimShot(f, 0.08 / D.acc, 250, 1.5, 6); }
+  if (d < 800 && d > 170 && f.mslT <= 0) f.mslT = los(f, p) && !state.missiles.some(m => !m.own) && enemyMissile(f) ? rr(15, 20) / D.fire : 1; /* 場上已有來襲飛彈就先不打，避免兩台齊射躲不掉 */
+  ram(f, d);
+}
+/* 飛行機甲：面對玩家倒飛、左右瞬移衝刺，步槍點放＋飛彈；血越少越快 */
+function mechFoe(f, dt, d) {
+  const p = state.p, D = 難度[state.diff], k = f.hp / f.maxHp; f.phase = k > 0.6 ? 0 : k > 0.3 ? 1 : 2;
+  if ((f.dash -= dt) <= 0) { f.dash = rr(4, 6) - f.phase * 0.8; f.dashT = 0.8; f.wx = f.wx > 0 ? -1 : 1; }
+  f.dashT = Math.max(0, (f.dashT || 0) - dt); f.burner = f.dashT > 0;
+  const side = Math.sin(f.age * 0.7) * 70 + (f.wx || 1) * (f.dashT > 0 ? 150 : 45), fl = Math.hypot(PB.f[0], PB.f[2]) || 1, fx = PB.f[0] / fl, fz = PB.f[2] / fl;
+  let tx = p.x + fx * 190 - fz * side, tz = p.z + fz * 190 + fx * side, ty = clamp(p.y + 18 + Math.sin(f.age * 0.9) * 40, 70, 430);
+  const ax = tx - AC.x, az = tz - AC.z, al = Math.hypot(ax, az), R = AC.r - 90; if (al > R) { tx = AC.x + ax / al * R; tz = AC.z + az / al * R; }
+  if (TER) ty = Math.max(ty, 高(TER, f.x + f.vx, f.z + f.vz) + 35);
+  const vm = (p.burner ? 100 : 76) + f.phase * 6 + (f.dashT > 0 ? 75 : 0), ac = f.dashT > 0 ? 5 : 2.2; let gx = (tx - f.x) * 1.3, gy = (ty - f.y) * 1.3, gz = (tz - f.z) * 1.3; const gl = Math.hypot(gx, gy, gz); if (gl > vm) { gx *= vm / gl; gy *= vm / gl; gz *= vm / gl; }
+  const e = 1 - Math.exp(-dt * ac); f.vx += (gx - f.vx) * e; f.vy += (gy - f.vy) * e; f.vz += (gz - f.vz) * e; f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt; if (TER) f.y = Math.max(f.y, 高(TER, f.x, f.z) + 14);
+  f.yaw = wrap(f.yaw + clamp(wrap(yawTo(p.x - f.x, p.z - f.z) - f.yaw) * 4, -2.6, 2.6) * dt);
+  const cy = Math.cos(f.yaw), sy = Math.sin(f.yaw), vr = f.vx * cy - f.vz * sy, vf = -f.vx * sy - f.vz * cy; f.roll += (clamp(-vr / 110, -0.55, 0.55) - f.roll) * Math.min(1, dt * 5); f.pitch += (clamp(-vf / 190, -0.35, 0.35) - f.pitch) * Math.min(1, dt * 4); f.spd = Math.hypot(f.vx, f.vy, f.vz); setQ(f.q, f.pitch, f.yaw, f.roll);
+  if (d < 430 && f.gunT <= 0 && los(f, p)) { if (f.burst <= 0) f.burst = 4 + f.phase * 2; f.burst--; f.gunT = f.burst > 0 ? 0.2 : rr(1.8, 2.8) / D.fire; aimShot(f, 0.05 / D.acc, 290, 2.4, 3); }
+  if (d < 700 && d > 120 && f.mslT <= 0) f.mslT = los(f, p) && enemyMissile(f) ? (f.sub ? 15 : 13 - f.phase * 1.5) / D.fire : 0.5;
+  ram(f, d);
+}
+function ram(f, d) { if (d < f.r * 0.7 && bumpT <= 0) { bumpT = 1; hurt(18, f.x, f.y, f.z, 'ram'); call('boom', 1, 0, 0); } }
 /* L09：所有空中敵機（戰機、無人機、Tu-95 尾砲、母艦）共用同一套攻擊名額：1.5 秒內開過火的算佔用，同時最多 MAX_ATK 架；軍艦另計 */
 function slot(f) {
   if (敵[f.type].sea) return true;
@@ -437,7 +549,7 @@ function slot(f) {
   if (n >= MAX_ATK) return false; f.shotT = state.t; return true;
 }
 function aimShot(f, spread, v, dmg, up) {
-  const p = state.p; if (!p.alive || state.end || !slot(f)) return;
+  const p = state.p; if (!p.alive || state.end || (TER && !los(f, p)) || !slot(f)) return;
   const d = dist3(f, p), t = d / v;
   let ax = p.x + p.vx * t - f.x, ay = p.y + p.vy * t - f.y, az = p.z + p.vz * t - f.z; const n = Math.hypot(ax, ay, az);
   ax += (rnd() - 0.5) * 2 * spread * n; ay += (rnd() - 0.5) * 2 * spread * n; az += (rnd() - 0.5) * 2 * spread * n;
@@ -477,7 +589,7 @@ function kill(f) {
   sound3('boom', f.x, f.y, f.z, T.boom);
   st.kills++; st.擊落分 += T.w;
   if (f.type === 'su57') st.su57++; if (f.type === 'su35' || f.type === 'su57') st.su++;
-  if (f.boss) { st.boss++; radio('母艦擊破！', false); }
+  if (f.boss) { st.boss++; st.首領種.push(f.type); radio(T.名 + ' 擊破！', false); }
   else radio(T.名 + ' 擊落' + (f.type === 'destroyer' ? '（擊沉）' : ''));
   if (state.lock.id === f.id) { state.lock.id = 0; state.lock.k = 0; }
 }
@@ -490,6 +602,7 @@ function updShots(dt) {
       for (const f of state.foes) { if (f.dead) continue; const r = f.r * 1.15 + 0.6; if (Math.abs(f.x - s.x) > r + 8 || Math.abs(f.z - s.z) > r + 8) continue; if (segD2(s.x, s.y, s.z, vx - f.vx * dt, vy - f.vy * dt, vz - f.vz * dt, f.x - f.vx * dt, f.y - f.vy * dt, f.z - f.vz * dt) < r * r) { damage(f, s.dmg, s.x, s.y, s.z); hit = true; break; } } /* L11：用子彈對目標的相對運動做線段測試（目標本步已先移動） */
     } else if (p.alive && segD2(s.x, s.y, s.z, vx - p.vx * dt, vy - p.vy * dt, vz - p.vz * dt, p.x - p.vx * dt, p.y - p.vy * dt, p.z - p.vz * dt) < 2.6 * 2.6) { hurt(s.dmg, s.x, s.y, s.z, s.src || 'gun'); hit = true; }
     s.x += vx; s.y += vy; s.z += vz;
+    if (!hit && TER && 實心(TER, s.x, s.y, s.z)) { hit = true; if (rnd() < 0.5) ev('hit', s.x - vx, s.y - vy, s.z - vz, 0.3); } /* 打在山壁上 */
     if (hit || s.life <= 0 || s.y < 0) { if (s.y < 0 && !hit && s.own && rnd() < 0.15) ev('splash', s.x, 0, s.z, 0.3); A.splice(i, 1); }
   }
 }
@@ -519,6 +632,7 @@ function updMissiles(dt) {
       damage(f, m.dmg * (big ? 1.4 : 1), m.x, m.y, m.z); boom = true; break; } } }
     else if (p.alive && m.tgt === -1 && segD2(ox, oy, oz, m.x - ox, m.y - oy, m.z - oz, p.x, p.y, p.z) < 3.6 * 3.6) { hurt(m.dmg, m.x, m.y, m.z, 'msl'); boom = true; }
     if (m.flare && T && dist3(m, T) < 5) boom = true;
+    if (!boom && TER && (m.own || m.age > 0.3) && 實心(TER, m.x, m.y, m.z)) { boom = true; if (!m.own && m.tgt === -1) radio('山壁擋下飛彈！'); }
     if (boom || m.life <= 0 || m.y < 0) {
       if (m.y < 0) ev('splash', m.x, 0, m.z, 1); else ev('explode', m.x, m.y, m.z, boom ? 1 : 0.6, { missile: m.id });
       sound3('boom', m.x, m.y, m.z, 1); A.splice(i, 1); continue;
@@ -537,7 +651,7 @@ function win() { if (state.end) return; state.end = { win: true, why: '任務完
 function result() {
   if (frozen) return Object.assign({}, frozen);
   const st = state.stats, T = 任務表[state.task], E = state.end;
-  return { 勝: !!(state.end && state.end.win), 原因: state.end ? state.end.why : '中止', 任務: state.task, 名稱: T.名稱, 難度: state.diff, 擊落: st.kills, 擊落分: st.擊落分, 首領: st.boss,
+  return { 勝: !!(state.end && state.end.win), 原因: state.end ? state.end.why : '中止', 任務: state.task, 名稱: T.名稱, 難度: state.diff, 擊落: st.kills, 擊落分: st.擊落分, 首領: st.boss, 首領種: st.首領種.slice(), 石拱: st.石拱,
     su57: st.su57, su: st.su, 受傷: st.hurt, 秒: Math.round(E ? E.t : state.t), 剩餘: Math.round(state.p.hp / state.p.maxHp * 100), 被擊落: !!(E && !E.win && E.why !== '時間到') };
 }
 
@@ -551,7 +665,7 @@ function step(dt) {
   updWeapons(dt, I);
   if (!state.end) { spawnQueued(); if ((atkT -= dt) <= 0) { atkT = 0.5; assignRoles(); } }
   for (const f of state.foes) updFoe(f, dt);
-  for (let i = state.foes.length - 1; i >= 0; i--) { const f = state.foes[i]; if (f.dead && f.dead > (f.boss ? 3 : 敵[f.type].sea ? 4 : 0.01)) state.foes.splice(i, 1); }
+  for (let i = state.foes.length - 1; i >= 0; i--) { const f = state.foes[i]; if (f.dead && f.dead > (敵[f.type].boss || f.type === 'walker' ? 2.2 : 敵[f.type].sea ? 4 : 0.01)) state.foes.splice(i, 1); }
   updShots(dt);
   updMissiles(dt);
   /* 波次與目標 */
@@ -573,8 +687,8 @@ function botInput(dt) {
   let T = null, best = 1e9;
   for (const f of state.foes) { if (f.dead) continue; const dd = dist3(f, p); const d = dd + angTo(PB.f, f.x - p.x, f.y - p.y, f.z - p.z) * 150 + (f.opt ? 300 : 0) + (f.type === 'destroyer' ? 150 : 0) - (f.ai === 'attack' && dd < 400 ? 350 : 0); if (d < best) { best = d; T = f; } }
   let tx = 0, ty = 220, tz = 0;
-  if (T) { const L = state.hud.lead && state.hud.tgt === T.id ? state.hud.lead : [T.x, T.y, T.z]; tx = L[0]; ty = L[1]; tz = L[2]; if (T.type === 'destroyer') { /* 驅逐艦：遠處俯衝鎖定射擊，太近就拉開到 700 再回頭 */
-    const dd = dist3(T, p); if (dd < 170 || p.y < 70) botExt = 1; else if (dd > 700) botExt = 0;
+  if (T) { const L = state.hud.lead && state.hud.tgt === T.id ? state.hud.lead : [T.x, T.y, T.z]; tx = L[0]; ty = L[1]; tz = L[2]; if (T.type === 'destroyer' || (T.type === 'walker' && !(TER && p.z > 谷口 + 30))) { /* 驅逐艦：遠處俯衝鎖定射擊，太近就拉開到 700 再回頭 */
+    const dd = dist3(T, p); if (dd < 170 || p.y < 70) botExt = 1; else if (dd > (TER ? 420 : 700)) botExt = 0;
     if (botExt) { tx = p.x + (p.x - T.x); tz = p.z + (p.z - T.z); ty = 260; } else ty = 0; } }
   let dx = tx - p.x, dy = ty - p.y, dz = tz - p.z;
   if (noise) { /* 平衡模擬：瞄準方向的航向、俯仰各加獨立均勻誤差（每 36 步換一次），距離不變；開砲判斷也用偏移後的方向 */
@@ -582,12 +696,15 @@ function botInput(dt) {
     const L0 = Math.hypot(dx, dy, dz) || 1, yw = yawTo(dx, dz) + nzY, pt = clamp(Math.atan2(dy, Math.hypot(dx, dz)) + nzP, -1.5, 1.5);
     dx = -Math.sin(yw) * Math.cos(pt) * L0; dy = Math.sin(pt) * L0; dz = -Math.cos(yw) * Math.cos(pt) * L0;
   }
+  const 谷 = TER && TER.kind === '峽谷' && p.z > 谷口 + 30; let clear = true;
+  if (TER) { clear = !!T && los(p, T); if (谷) { const a0 = T ? angTo(PB.f, T.x - p.x, T.y - p.y, T.z - p.z) : 9; if (!clear || a0 > 0.22 || best > 420) { const z = p.z - 105; dx = 中線(z) - p.x; dz = -105; dy = 74 - p.y; clear = false; } } }
   const dh = Math.hypot(dx, dz), d = Math.hypot(dx, dy, dz);
   const dyaw = wrap(yawTo(dx, dz) - p.yaw), dp = Math.atan2(dy, dh) - p.pitch;
   I.x = uncurve(clamp(-dyaw * 2.6, -1, 1)); I.y = uncurve(clamp(dp * 3, -1, 1));
   if (p.y < 90) I.y = 1; if (p.y > 460) I.y = -0.5;
   const a = angTo(PB.f, dx, dy, dz);
-  I.gun = !!T && d < 330 && a < 3 * DEG;
+  if (TER) for (let t = 0.5; t <= 3; t += 0.5) { const q = p.pitch < 0.1 ? 0 : p.vy; if (實心(TER, p.x + p.vx * t, p.y + q * t, p.z + p.vz * t, 12)) { if (谷) I.x = uncurve(clamp(-wrap(yawTo(中線(p.z - 90) - p.x, -90) - p.yaw) * 3, -1, 1)); else { I.y = 1; I.brk = true; } break; } }
+  I.gun = !!T && (!TER || clear) && d < 330 && a < 3 * DEG;
   const inAir = state.missiles.filter(m => m.own && m.tgt === (T && T.id)).length; /* 同一目標已有飛彈在飛就先不補（大型目標可到 2 發） */
   I.msl = !!T && state.lock.k >= 1 && (state.t * 10 | 0) % 2 === 0 && inAir < (T.r >= 9 ? 2 : 1);
   I.ab = d > 600; I.brk = !!T && d < 140 && T.type !== 'destroyer' && angTo(PB.f, dx, dy, dz) > 0.6; /* 被咬在後方：減速讓它衝過頭 */
@@ -677,6 +794,9 @@ function hud(c, w, h, project, o = {}) {
   }
   /* 前置量圈 */
   if (H.lead) { const s = project(H.lead[0], H.lead[1], H.lead[2]); if (s[2]) { const r = m * 0.035; c.strokeStyle = G1; c.beginPath(); c.arc(s[0], s[1], r, 0, TAU); c.stroke(); c.beginPath(); c.arc(s[0], s[1], 1.5, 0, TAU); c.fill(); if (tgtOn) { c.strokeStyle = G2; c.setLineDash([3, 4]); c.beginPath(); c.moveTo(tgtOn[0], tgtOn[1]); c.lineTo(s[0], s[1]); c.stroke(); c.setLineDash([]); } } }
+  /* 峽谷航道：前方河谷中線的菱形路標 */
+  if (H.way && !state.end) { const s = project(H.way[0], H.way[1], H.way[2]); if (s[2]) { const r = m * 0.02, x = clamp(s[0], w * 0.12, w * 0.88), y = clamp(s[1], h * 0.22, h * 0.72); c.strokeStyle = '#ffd25a'; c.beginPath(); c.moveTo(x, y - r); c.lineTo(x + r, y); c.lineTo(x, y + r); c.lineTo(x - r, y); c.closePath(); c.stroke(); c.strokeStyle = G1; } }
+  for (const it of state.items) { if (it.got) continue; const d = dist3(it, p); if (d > 420) continue; const s = project(it.x, it.y, it.z); if (s[2] && s[0] > 0 && s[0] < w && s[1] > 0 && s[1] < h) { const r = clamp(f * 9 / d, 7, 34); c.strokeStyle = '#7fd4ff'; c.beginPath(); c.arc(s[0], s[1], r, 0, TAU); c.stroke(); c.strokeStyle = G1; } }
   /* 來襲飛彈：方向箭頭 */
   for (const id of H.inc) { const mm = state.missiles.find(x => x.id === id); if (mm) arrow(c, mm, w, h, RED, fs, true); }
   /* 雷達小圓盤（左上，機頭朝上） */
@@ -687,6 +807,10 @@ function hud(c, w, h, project, o = {}) {
   const RS = rr0 / 1100, cyaw = Math.cos(p.yaw), syaw = Math.sin(p.yaw);
   const toR = (x, z) => { const dx = x - p.x, dz = z - p.z; return [rx + (dx * cyaw - dz * syaw) * RS, ry + (dx * syaw + dz * cyaw) * RS]; };
   { c.save(); c.beginPath(); c.arc(rx, ry, rr0, 0, TAU); c.clip(); c.strokeStyle = 'rgba(93,255,154,.3)'; c.beginPath(); for (let i = 0; i <= 48; i++) { const a = i / 48 * TAU, q = toR(Math.cos(a) * R_FIELD, Math.sin(a) * R_FIELD); i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); } c.stroke();
+    if (TER) { c.strokeStyle = 'rgba(255,190,110,.75)'; c.beginPath(); /* 地形：峽谷兩側山壁線、雪峰圓圈 */
+      if (TER.kind === '峽谷') { for (const sd of [-1, 1]) { let st0 = false; for (let z = Math.min(2300, p.z + 1100); z > Math.max(谷口, p.z - 1150); z -= 60) { const q = toR(中線(z) + sd * 半寬, z); st0 ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); st0 = true; } } const q = toR(盆地.x, 盆地.z); c.moveTo(q[0] + 盆地.r * RS, q[1]); c.arc(q[0], q[1], 盆地.r * RS, 0, TAU); }
+      else for (const o of TER.inst) { const q = toR(o.x, o.z), r = o.sx * 0.28 * RS; c.moveTo(q[0] + r, q[1]); c.arc(q[0], q[1], r, 0, TAU); }
+      c.stroke(); }
     for (const e of state.foes) { if (e.dead) continue; const q = toR(e.x, e.z); c.fillStyle = e.id === H.tgt ? '#ffd25a' : RED; const s = e.boss ? 4 : 敵[e.type].sea ? 3 : 2.4; if (敵[e.type].sea) c.fillRect(q[0] - s, q[1] - s, s * 2, s * 2); else { c.beginPath(); c.arc(q[0], q[1], s, 0, TAU); c.fill(); } }
     for (const mm of state.missiles) if (!mm.own) { const q = toR(mm.x, mm.z); c.fillStyle = blink ? RED : '#fff'; c.fillRect(q[0] - 1.5, q[1] - 1.5, 3, 3); }
     c.restore(); }
@@ -720,6 +844,8 @@ function hud(c, w, h, project, o = {}) {
   /* 警告（準心下方） */
   font(fs * 1.15, true); c.textAlign = 'center'; let wy = cy + m * 0.13;
   if (H.warn.msl && blink) { c.fillStyle = RED; T('MISSILE  飛彈來襲', cx, wy); } if (H.warn.msl) wy += fs * 1.5;
+  if (H.warn.ter && p.alive) { c.fillStyle = blink ? RED : '#ffd25a'; T('TERRAIN  前方山壁', cx, wy); wy += fs * 1.5; }
+  if (H.warn.rad) { c.fillStyle = blink ? RED : '#ffd25a'; T('RADAR  高過山壁，降低高度', cx, wy); wy += fs * 1.5; }
   if (H.warn.low && p.alive) { c.fillStyle = blink ? RED : '#ffd25a'; T('PULL UP  拉起', cx, wy); wy += fs * 1.5; }
   if (H.warn.out) { c.fillStyle = H.warn.out >= 1 ? RED : '#ffd25a'; T(H.warn.out >= 1 ? 'RTB  返回戰區（自動轉向）' : '接近戰區邊界', cx, wy); wy += fs * 1.5; }
   if (H.warn.high) { c.fillStyle = '#ffd25a'; T('ALT  高度上限', cx, wy); }
@@ -733,8 +859,9 @@ function arrow(c, e, w, h, col, fs, big) {
   c.save(); c.translate(x, y); c.rotate(a); c.fillStyle = col; c.strokeStyle = col; c.beginPath(); c.moveTo(s, 0); c.lineTo(-s * 0.6, -s * 0.6); c.lineTo(-s * 0.3, 0); c.lineTo(-s * 0.6, s * 0.6); c.closePath(); big ? c.fill() : c.stroke(); c.restore();
 }
 /* 沒有 3D 座艙畫面時的備用背景：天空、海面、地平線，敵機用小點（載入失敗的備用圖形） */
-const SKY = [['#4f86b8', '#bcd7e6', '#2f6487'], ['#6b4a6e', '#f0a060', '#5a3a40'], ['#0b1420', '#25364a', '#081018']];
+const SKY = [['#4f86b8', '#bcd7e6', '#2f6487'], ['#6b4a6e', '#f0a060', '#5a3a40'], ['#0b1420', '#25364a', '#081018'], ['#3a6ea8', '#f0d9b0', '#5a6a58'], ['#1e4a78', '#e4eff6', '#2c4a5e']];
 function drawFallback(c, w, h) {
+  if (TER) { TER = null; state.地形 = null; state.items = []; state.hud.way = null; state.hud.warn.ter = state.hud.warn.rad = 0; radio('簡易畫面：沒有山壁與補給'); } /* 簡易畫面畫不出山壁：關掉碰撞，不會撞到看不見的牆 */
   const p = state.p, f = (h / 2) / Math.tan(p.fov * DEG / 2), [s0, s1, sea] = SKY[state.scene] || SKY[0];
   c.save(); c.fillStyle = sea; c.fillRect(0, 0, w, h);
   c.translate(w / 2, h / 2); c.rotate(p.roll); const y = p.pitch * f, R = Math.hypot(w, h);
@@ -752,17 +879,18 @@ function drawFallback(c, w, h) {
 let bound = null;
 function bindControls(doc) {
   if (bound) return; const $ = id => doc.getElementById(id); const stick = $('ckStick'), knob = $('ckKnob'); if (!stick) return;
-  let sid = null, c0x = 0, c0y = 0;
+  let sid = null, c0x = 0, c0y = 0; const cand = new Map(), clears = []; /* cand：第二指先放上搖桿時的候補 */
   const R = () => stick.getBoundingClientRect(), set = (x, y) => { const r = R(), rad = r.width / 2; let dx = x - c0x, dy = y - c0y; const d = Math.hypot(dx, dy); if (d > rad) { dx *= rad / d; dy *= rad / d; } touch.x = dx / rad; touch.y = -dy / rad; knob.style.transform = 'translate(' + dx.toFixed(0) + 'px,' + dy.toFixed(0) + 'px)'; };
   const reset = () => { sid = null; touch.x = touch.y = 0; knob.style.transform = ''; };
-  stick.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (sid !== null) return; sid = e.pointerId; const r = R(); c0x = r.left + r.width / 2; c0y = r.top + r.height / 2; if (Math.hypot(e.clientX - c0x, e.clientY - c0y) < r.width * 0.25) { c0x = e.clientX; c0y = e.clientY; } /* 手指落在中間附近：以落點為中心，不會一碰就偏 */ try { stick.setPointerCapture(sid); } catch (err) { /* */ } set(e.clientX, e.clientY); });
-  stick.addEventListener('pointermove', e => { if (e.pointerId === sid) set(e.clientX, e.clientY); });
-  const up = e => { if (e.pointerId === sid) reset(); }; stick.addEventListener('pointerup', up); stick.addEventListener('pointercancel', up); stick.addEventListener('lostpointercapture', up);
-  const hold = (id, k) => { const b = $(id); if (!b) return; const ids = new Set(); const on = e => { e.preventDefault(); e.stopPropagation(); ids.add(e.pointerId); touch[k] = true; if (k in latch) { latch[k] = state.t; latchPid[k] = e.pointerId; } b.classList.add('on'); try { b.setPointerCapture(e.pointerId); } catch (err) { /* */ } };
+  const take = (id, x, y) => { sid = id; const r = R(); c0x = r.left + r.width / 2; c0y = r.top + r.height / 2; if (Math.hypot(x - c0x, y - c0y) < r.width * 0.25) { c0x = x; c0y = y; } /* 手指落在中間附近：以落點為中心，不會一碰就偏 */ set(x, y); };
+  stick.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); try { stick.setPointerCapture(e.pointerId); } catch (err) { /* */ } if (sid !== null) cand.set(e.pointerId, [e.clientX, e.clientY]); else take(e.pointerId, e.clientX, e.clientY); });
+  stick.addEventListener('pointermove', e => { if (e.pointerId === sid) set(e.clientX, e.clientY); else if (cand.has(e.pointerId)) cand.set(e.pointerId, [e.clientX, e.clientY]); });
+  const up = e => { cand.delete(e.pointerId); if (e.pointerId !== sid) return; reset(); for (const [id, q] of cand) { cand.delete(id); take(id, q[0], q[1]); break; } }; /* 換手：原手指放開，候補手指接手 */ stick.addEventListener('pointerup', up); stick.addEventListener('pointercancel', up); stick.addEventListener('lostpointercapture', up);
+  const hold = (id, k) => { const b = $(id); if (!b) return; const ids = new Set(); clears.push(() => { ids.clear(); if (k in latchPid) latchPid[k] = null; }); const on = e => { e.preventDefault(); e.stopPropagation(); ids.add(e.pointerId); touch[k] = true; if (k in latch) { latch[k] = state.t; latchPid[k] = e.pointerId; } b.classList.add('on'); try { b.setPointerCapture(e.pointerId); } catch (err) { /* */ } };
     const off = e => { ids.delete(e.pointerId); if (!ids.size) { touch[k] = false; b.classList.remove('on'); } };
     b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointercancel', e => { if (k in latch && latchPid[k] === e.pointerId) { latch[k] = -9; latchPid[k] = null; } off(e); }); /* L07：取消的手指，還沒執行的按下一起丟掉 */ b.addEventListener('lostpointercapture', off); b.addEventListener('click', e => e.preventDefault()); };
   hold('ckGun', 'gun'); hold('ckMsl', 'msl'); hold('ckAb', 'ab'); hold('ckFlr', 'flr'); hold('ckBrk', 'brk');
-  bound = { reset };
+  bound = { reset: () => { cand.clear(); reset(); for (const f of clears) f(); } };
 }
 function releaseInput() { latch.msl = latch.flr = -9; for (const k in touch) touch[k] = typeof touch[k] === 'number' ? 0 : false; if (bound) bound.reset(); if (typeof document !== 'undefined') document.querySelectorAll('#ck .on').forEach(b => b.classList.remove('on')); }
 

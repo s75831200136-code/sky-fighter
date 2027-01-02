@@ -1,8 +1,8 @@
 /* 天際戰機：玩法主程式（ES module）
    建立並更新 window.G（規格見 交接.md），載入 畫面3D.js；失敗時改用內建 2D 備用畫面。 */
-import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270102084226';
-import { 音效 } from './音效.js?v=20270102084226';
-import { 成長, 強化卡, 搭配, 卡 as 卡表, 難度表 } from './成長.js?v=20270102084226';
+import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270102091544';
+import { 音效 } from './音效.js?v=20270102091544';
+import { 成長, 強化卡, 搭配, 卡 as 卡表, 難度表 } from './成長.js?v=20270102091544';
 
 const FW = 720, FH = 960, DT = 1 / 60, MAX_EB = 220, MAX_PB = 320;
 const qs = new URLSearchParams(location.search);
@@ -1129,14 +1129,14 @@ if (TEST) {
     return '自動試玩：' + S.mode + '・' + G.diff + '・第 ' + (G.stage + 1) + ' 關，god=' + S.god;
   };
   /* 第四批：駕駛艙自動飛行。task：0～2 或 'all'（依序飛完三個任務）；god 無敵；speed 倍速 */
-  window.座艙bot = async ({ task = 'all', god = false, speed = 1, diff } = {}) => {
+  window.座艙bot = async ({ task = 'all', god = false, speed = 1, diff, seed } = {}) => {
     if (S.locked) return '已被接手';
     await booted; /* 載入中呼叫：等標題出現再進（不在載入畫面時切走） */
     if (G.mode !== 'title') toTitle();
     S.speed = clamp(+speed || 1, 0.25, 8); S.bot = true;
     const all = task === 'all'; S.ckChain = all ? [] : null;
-    const ok = await ckStart(all ? 0 : clamp(task | 0, 0, 2), { bot: true, god: !!god, diff });
-    return ok ? '駕駛艙 bot：' + (all ? '三個任務' : '任務 ' + ((task | 0) + 1)) + '・' + CK.state.diff + '・god=' + !!god + '・speed=' + S.speed : '無法開始';
+    const ok = await ckStart(all ? 0 : clamp(task | 0, 0, 4), { bot: true, god: !!god, diff, seed });
+    return ok ? '駕駛艙 bot：' + (all ? '全部任務' : '任務 ' + ((task | 0) + 1)) + '・' + CK.state.diff + '・god=' + !!god + '・speed=' + S.speed : '無法開始';
   };
   window.座艙bot.status = () => CK && ({ mode: G.mode, ck: CK.state.mode, end: CK.state.end && { ...CK.state.end }, settled: !!(S.ck && S.ck.done), task: CK.state.task, t: +CK.state.t.toFixed(1), hp: Math.round(CK.state.p.hp), left: CK.state.hud.left, foes: CK.state.foes.length, chain: S.ckChain && S.ckChain.slice(), view: ckEntered ? '3D' : '備用' });
   window.__test = {
@@ -1155,6 +1155,7 @@ window.addEventListener('keydown', e => {
   /* 遊戲外（標題、子頁、結算…）焦點在互動元件上：完全交給瀏覽器，讓 Enter／空白鍵照常按那個按鈕 */
   const onCtl = e.target && e.target.closest && e.target.closest('button, a, input, select, textarea, [role="dialog"]');
   if (onCtl && G.mode !== 'play' && G.mode !== 'cockpit' && (e.code === 'Space' || e.code === 'Enter')) return;
+  if (onCtl && onCtl.tagName === 'SELECT' && G.mode !== 'play' && G.mode !== 'cockpit' && e.code !== 'Escape') return; /* L02：選單用瀏覽器原生操作 */
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
@@ -1202,7 +1203,7 @@ function togglePause() {
   if (S.locked) return;
   if (S.ck) { /* 駕駛艙：勝負已定的倒數中不暫停 */
     if (G.mode === 'cockpit' && !CK.state.end) { G.mode = 'pause'; CK.pause(); 音效.ckHush(); keys.clear(); showScr('scrPause'); syncMute(); $('pBuild').textContent = ckInfo(); }
-    else if (G.mode === 'pause' && viewOK()) { G.mode = 'cockpit'; CK.resume(); showScr(null); } /* M4：畫面恢復前不能繼續 */
+    else if (G.mode === 'pause' && viewOK()) { ckNav++; /* M06：續飛＝取消等待中的重來 */ G.mode = 'cockpit'; CK.resume(); showScr(null); } /* M4：畫面恢復前不能繼續 */
     return;
   }
   if (G.mode === 'play' && !S.result) { G.mode = 'pause'; releaseDrag(); showScr('scrPause'); syncMute(); }
@@ -1210,7 +1211,11 @@ function togglePause() {
 }
 function autoPause() { if (S.bot) return; if ((G.mode === 'play' && !S.result) || G.mode === 'cockpit') togglePause(); }
 const tap = (id, fn) => $(id).addEventListener('click', e => { e.preventDefault(); fn(); });
-tap('btnPause', togglePause);
+/* M07：另一隻手指正壓著搖桿時，第二指不會產生 click，改看按下與放開 */
+const tap2 = (id, fn) => { const b = $(id); let pid = null, done = -1e9; b.addEventListener('pointerdown', e => { pid = e.isPrimary ? null : e.pointerId; }); b.addEventListener('pointercancel', () => { pid = null; });
+  b.addEventListener('pointerup', e => { if (pid === null || e.pointerId !== pid) return; pid = null; const r = b.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return; done = performance.now(); fn(); });
+  b.addEventListener('click', e => { e.preventDefault(); if (performance.now() - done < 500) return; fn(); }); };
+tap2('btnPause', togglePause);
 tap('btnResume', togglePause);
 tap('btnRetryP', retryStage);
 tap('btnRetry', retryStage);
@@ -1253,7 +1258,7 @@ const ckSfx = {
 };
 const ckMenuOpen = () => !$('scrCk').classList.contains('hidden');
 function ensureCk() {
-  if (!ckLoad) ckLoad = within(import('./座艙.js?v=20270102084226' + (ckModTries ? '?r=' + ckModTries : '')), 15000, '駕駛艙模組沒有回應').then(m => { if (!CK) { CK = m.座艙; CK.bindControls(document); CK.setAspect(vw / Math.max(1, vh)); } }).catch(err => { ckLoad = null; ckModTries++; throw err; }); /* L03：逾時或失敗不記住，下次換網址重試 */
+  if (!ckLoad) ckLoad = within(import('./座艙.js?v=20270102091544' + (ckModTries ? '?r=' + ckModTries : '')), 15000, '駕駛艙模組沒有回應').then(m => { if (!CK) { CK = m.座艙; CK.bindControls(document); CK.setAspect(vw / Math.max(1, vh)); } }).catch(err => { ckLoad = null; ckModTries++; throw err; }); /* L03：逾時或失敗不記住，下次換網址重試 */
   return ckLoad.then(() => booted).then(ensureView);
 }
 /* 3D 座艙畫面：只有開機後確定沒有 3D（?2d 或 WebGL 失敗）才直接用備用畫面；
@@ -1265,7 +1270,7 @@ function ensureView() {
     try {
       let sh = null; for (let i = 0; i < 600 && !(sh = R3D.shared && R3D.shared()); i++) await new Promise(r => setTimeout(r, 100));
       if (!sh) throw new Error('3D 共用資源逾時');
-      if (!CKV) CKV = await within(import('./座艙畫面.js?v=20270102084226' + (ckTries ? '?r=' + ckTries : '')), 15000, '座艙畫面沒有回應');
+      if (!CKV) CKV = await within(import('./座艙畫面.js?v=20270102091544' + (ckTries ? '?r=' + ckTries : '')), 15000, '座艙畫面沒有回應');
       CKV.init(sh); CKVok = true;
     } catch (err) { ckTries++; CKV = null; CKVok = false; console.warn('座艙畫面暫時無法使用，這次用備用畫面，下次進入再試：', err && err.message); }
     finally { ckViewP = null; }
@@ -1308,14 +1313,16 @@ async function ckStart(task, o = {}) {
   const tok = ++ckNav, mode0 = G.mode; /* L04：和 ckMenu 共用導覽序號；等待期間返回、開別頁、重選都讓這次請求失效 */
   try { await ensureCk(); } catch (err) { console.error(err); return false; }
   if (tok !== ckNav || G.mode !== mode0 || pageOpen() || S.locked || !/^(title|ckend|pause|cockpit)$/.test(G.mode)) return false;
+  let 無地形 = !CKVok; if (CKVok && CKV.預載) { const lb = !$('scrCk').classList.contains('hidden') && $('ckList').querySelectorAll('button')[task]; if (lb) lb.textContent = '載入中…'; try { await within(CKV.預載(task), 30000, '任務模型沒有回應'); } catch (err) { console.warn(err); if (o.無3D重試 !== false && CK.任務表[task].地形) radio('山壁模型載入失敗，這次改飛空曠版本'); 無地形 = true; } finally { if (lb) lb.textContent = '出擊'; } }
+  if (tok !== ckNav || G.mode !== mode0 || pageOpen() || S.locked || !/^(title|ckend|pause|cockpit)$/.test(G.mode)) return false; /* 載入期間玩家可能已離開 */
   if (o.retry && S.ck) ckSettle(); /* 修正3 M9：確定要換局了才結算舊局；等待中取消的話，原局照常打完 */
   音效.resume(); 音效.bgmStop();
   const { jet, diff } = ckPick(), d = o.diff && 難度表.includes(o.diff) ? o.diff : diff;
   if (!S.ck) S.ck = { task, done: false, fresh: true };
-  Object.assign(S.ck, { task, done: false, bot: !!o.bot, god: !!o.god, res: null, r: null, notes: null });
+  Object.assign(S.ck, { task, done: false, bot: !!o.bot, god: !!o.god, diff: o.bot ? d : undefined, seed: o.seed, res: null, r: null, notes: null });
   G.player.jet = jet;
   CK.setAspect(vw / Math.max(1, vh)); CK.sens = ckSens;
-  CK.start({ task, diff: d, jet, 機型: 機型[jet], 升級: 成長.機型升級(jet), keys, sfx: ckSfx, invert: ckInv, bot: !!o.bot, god: !!o.god, seed: o.seed });
+  CK.start({ task, diff: d, jet, 機型: 機型[jet], 升級: 成長.機型升級(jet), keys, sfx: ckSfx, invert: ckInv, bot: !!o.bot, god: !!o.god, seed: o.seed, 無地形 });
   if (CKVok) { try { CKV.enter(CK.state); ckEntered = true; } catch (err) { console.error('座艙畫面 enter 失敗，改用備用畫面', err); ck離3D(); CKVok = false; } }
   else ck離3D();
   ckAvoidAt = -1;
@@ -1345,7 +1352,7 @@ function ckSettle() {
   const c = S.ck; if (!c || c.done || S.locked) return null; c.done = true;
   const r = CK.result(), st = CK.state;
   ckNotes = []; let res;
-  try { res = 成長.結算({ 模式: '座艙', 難度: st.diff, 關: st.task, 新出擊: c.fresh, 擊落: r.擊落, 擊落分: r.擊落分, su57: r.su57, su: r.su, 首領: r.首領, 首領種類: r.首領 ? ['carrier'] : [],
+  try { res = 成長.結算({ 模式: '座艙', 難度: st.diff, 關: st.task, 新出擊: c.fresh, 擊落: r.擊落, 擊落分: r.擊落分, su57: r.su57, su: r.su, 首領: r.首領, 首領種類: (r.首領種 || []).map(k => ({ boss: 'carrier', space: 'spaceplane' })[k]).filter(Boolean),
     秒: r.秒, 過關: r.勝, 陣亡: !!r.被擊落, 受傷: r.受傷, /* L01：逾時不算被擊落 */ 連擊: 0, 擦彈: 0, 炸彈清彈: 0, 本局卡: 0, 搭配: 0, 分數: 0, 戰功卡: 0, 戰況倍率: 1 }); } finally { c.notes = ckNotes; ckNotes = null; }
   c.fresh = false; c.res = res; c.r = r;
   emit('結算', { 模式: '座艙', 難度: st.diff, 關: st.task, 勝: r.勝, 分數: 0, 擊落: r.擊落, 戰功: { 明細: res.明細, 合計: res.合計 }, 新解鎖: res.新解鎖 });
@@ -1366,10 +1373,10 @@ function ckEnd() {
   showScr('scrCkEnd'); ($('ceRetry')).focus();
   if (S.ckChain) { /* bot：依序飛完三個任務 */
     S.ckChain.push({ 任務: st.task + 1, 勝: r.勝, 秒: r.秒, 原因: r.原因 });
-    if (r.勝 && st.task < CK.任務表.length - 1) setTimeout(() => { if (G.mode === 'ckend' && S.ck) ckStart(st.task + 1, { bot: true, god: S.ck.god }); }, 800);
+    if (r.勝 && st.task < CK.任務表.length - 1) setTimeout(() => { if (G.mode === 'ckend' && S.ck) ckStart(st.task + 1, { bot: true, god: S.ck.god, diff: S.ck.diff, seed: S.ck.seed }); }, 800);
   }
 }
-function ckRetry() { if (!S.ck) return; ckStart(S.ck.task, { bot: S.ck.bot, god: S.ck.god, retry: true }); }
+function ckRetry() { if (!S.ck) return; ckStart(S.ck.task, { bot: S.ck.bot, god: S.ck.god, diff: S.ck.diff, seed: S.ck.seed, retry: true }); }
 /* 離開駕駛艙：中途離開也結算已擊落的部分（和戰役一樣） */
 function ckExit() {
   if (!S.ck) return;
@@ -1450,8 +1457,8 @@ tap('ceRetry', ckRetry);
 tap('ceNext', () => { if (S.ck && G.mode === 'ckend') ckStart(S.ck.task + 1, { bot: S.ck.bot, god: S.ck.god }); });
 tap('ceMenu', () => { toTitle(); ckMenu(); });
 tap('ceTitle', toTitle);
-tap('ckPause', togglePause);
-tap('ckMute', () => { 音效.toggle(); syncMute(); });
+tap2('ckPause', togglePause);
+tap2('ckMute', () => { 音效.toggle(); syncMute(); });
 $('ckSens').addEventListener('change', e => { ckSens = +e.target.value || 1; try { localStorage.setItem('sky-ck-sens', String(ckSens)); } catch (err) { /* */ } if (CK) CK.sens = ckSens; });
 $('ckInv').addEventListener('change', e => { ckInv = !!e.target.checked; try { localStorage.setItem('sky-ck-invert', ckInv ? '1' : '0'); } catch (err) { /* */ } if (CK) CK.invert = ckInv; });
 $('scrCk').addEventListener('touchmove', e => e.stopPropagation(), { passive: true }); /* 任務清單可捲動 */
@@ -1734,7 +1741,7 @@ function setProgress(p) {
 const within = (p, ms, msg) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error(msg), { hang: true })), ms); })]).finally(() => clearTimeout(t)); };
 /* 網路不穩時重試 3 次（每次最多等 15 秒）；明確失敗才自動重新整理一次，都不行才改 2D */
 async function load3D() {
-  const src = './畫面3D.js?v=20270102084226', KEY = 'sky_reload';
+  const src = './畫面3D.js?v=20270102091544', KEY = 'sky_reload';
   for (let i = 0; ; i++) {
     try {
       const m = await within(import(src + (i ? (src.includes('?') ? '&' : '?') + 'r=' + i : '')), 15000, '3D 模組沒有回應');

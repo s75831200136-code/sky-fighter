@@ -1,8 +1,8 @@
 /* 天際戰機：標題選單、機庫、模式與難度、任務與戰績、強化三選一、解鎖提示（乙房）
    只透過 成長.js／遊戲.js 的公開函式讀寫，不碰 localStorage、不改 G。介面見 任務/第三批_介面.md */
-import { 成長, 強化卡, 搭配 } from './成長.js?v=20270102084226';
-import { 遊戲 } from './遊戲.js?v=20270102084226';
-import { 機型 } from './關卡.js?v=20270102084226';
+import { 成長, 強化卡, 搭配 } from './成長.js?v=20270102091544';
+import { 遊戲 } from './遊戲.js?v=20270102091544';
+import { 機型 } from './關卡.js?v=20270102091544';
 
 const $ = id => document.getElementById(id);
 const JETS = ['f16', 'f22', 'f35', 'su35', 'su57', 'spaceplane'];
@@ -32,7 +32,7 @@ function refreshMain() {
 /* ───────── 子頁 ───────── */
 const PAGES = { hangar: ['機庫', drawHangar], mode: ['模式與難度', drawMode], task: ['任務與戰績', drawTask] };
 /* 3D 座機讓位：橫向往左、直向往上（畫面3D 由遊戲.js 載入；這裡用同一個網址動態取用，沒載到就略過） */
-function shiftJet(on) { if (!$('c2d').hidden) return; /* 2D 備用畫面不載 3D */ const land = innerWidth > innerHeight; import('./畫面3D.js?v=20270102084226').then(m => m.titleView && m.titleView(on ? (land ? -0.42 : 0) : 0, on ? (land ? 0 : 0.36) : 0)).catch(() => {}); }
+function shiftJet(on) { if (!$('c2d').hidden) return; /* 2D 備用畫面不載 3D */ const land = innerWidth > innerHeight; import('./畫面3D.js?v=20270102091544').then(m => m.titleView && m.titleView(on ? (land ? -0.42 : 0) : 0, on ? (land ? 0 : 0.36) : 0)).catch(() => {}); }
 addEventListener('resize', () => { if (page) shiftJet(true); });
 function openPage(name) {
   shiftJet(true); page = name; view = null; $('pageTitle').textContent = PAGES[name][0];

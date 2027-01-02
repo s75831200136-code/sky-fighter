@@ -1,13 +1,13 @@
 /* 天際戰機：成長系統（存檔、戰功、永久升級、解鎖、每日任務、成就、戰績、強化卡資料）
-   存檔單一鍵 sky-fighter-save（測試模式 sky-fighter-test-save），JSON，v: 4（v3 可讀入，第一次儲存後改寫成 v4；上線過的 v3 舊頁看到 v4 只會唯讀，不會清掉駕駛艙紀錄）。
+   存檔單一鍵 sky-fighter-save（測試模式 sky-fighter-test-save），JSON，v: 5（v3、v4 可讀入，第一次儲存後改寫成 v5；上線過的舊頁看到 v5 只會唯讀，不會清掉駕駛艙紀錄）。
    同時只有一個分頁能寫入：用 Web Locks（sky-fighter-owner）當唯一裁判，BroadcastChannel 交接；
    拿到鎖的分頁才可寫入、購買、出擊。沒有 Web Locks 的瀏覽器退回 localStorage 的擁有者鍵。 */
-import { 機型, 塗裝 as 基本塗裝 } from './關卡.js?v=20270102084226';
+import { 機型, 塗裝 as 基本塗裝 } from './關卡.js?v=20270102091544';
 
 const TEST = new URLSearchParams(location.search).has('test'); /* 和 遊戲.js 用同一種判斷 */
 const PRE = TEST ? 'sky-fighter-test-' : 'sky-fighter-';
 const KEY = PRE + 'save', OWN = PRE + 'owner', BAK = PRE + 'save-bak';
-const V = 4, 可讀 = v => v === 3 || v === V; /* 修正3 M7 */
+const V = 5, 可讀 = v => v === 3 || v === 4 || v === V; /* 第五批：駕駛艙任務 3→5 個，升 v5，舊頁只會唯讀 */ /* 修正3 M7 */
 const SID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36); /* 本分頁的收入鍵與擁有者編號 */
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 /* 只接受數字或數字字串；物件、null、壞字串一律當 0（不呼叫 toString，避免壞資料拋例外） */
@@ -84,7 +84,7 @@ function blank() {
     設定: { 機型: 'f16', 塗裝: 0, 難度: '一般', 模式: '戰役', 關: 0 },
     戰績: { 出擊: 0, 擊落: 0, 過關: 0, 陣亡: 0, 遊玩秒: 0, su57擊落: 0, 選卡: 0, 首領: Object.fromEntries(首領.map(b => [b, 0])) },
     成就: {}, 任務: { 日期: {} }, 紀錄: Object.fromEntries(紀錄鍵.map(k => [k, 0])),
-    座艙: Object.fromEntries(難度表.map(n => [n, { 過: [0, 0, 0], 秒: [0, 0, 0] }])) /* 第四批：駕駛艙任務（過關、最快秒數） */
+    座艙: Object.fromEntries(難度表.map(n => [n, { 過: [0, 0, 0, 0, 0], 秒: [0, 0, 0, 0, 0] }])) /* 第四批：駕駛艙任務（過關、最快秒數） */
   };
 }
 const DAY = /^\d{4}-\d{2}-\d{2}$/, TID = /^\w{1,20}$/;
@@ -111,7 +111,7 @@ function clean(o) {
   for (const day of keys(t.日期)) if (DAY.test(day)) d.任務.日期[day] = cleanDay(t.日期[day]);
   if (typeof t.日 === 'string' && DAY.test(t.日) && !d.任務.日期[t.日]) d.任務.日期[t.日] = cleanDay(t); /* 舊格式 { 日, 進度, 完成 } */
   const g = obj(o.紀錄); for (const k of 紀錄鍵) d.紀錄[k] = int(g[k]);
-  const ck = obj(o.座艙); for (const n of 難度表) { const c = obj(ck[n]), a = Array.isArray(c.過) ? c.過 : [], b = Array.isArray(c.秒) ? c.秒 : []; for (let i = 0; i < 3; i++) { d.座艙[n].過[i] = int(a[i]) ? 1 : 0; d.座艙[n].秒[i] = int(b[i], 100000); } }
+  const ck = obj(o.座艙); for (const n of 難度表) { const c = obj(ck[n]), a = Array.isArray(c.過) ? c.過 : [], b = Array.isArray(c.秒) ? c.秒 : []; for (let i = 0; i < 5; i++) { d.座艙[n].過[i] = int(a[i]) ? 1 : 0; d.座艙[n].秒[i] = int(b[i], 100000); } }
   return d;
 }
 function rawText() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
@@ -244,7 +244,7 @@ function 載入(extra) {
   if (extra && typeof extra.text === 'string') { try { const a = obj(JSON.parse(extra.text)), b = txt === null ? null : obj(JSON.parse(txt)); if (可讀(a.v) && (!b || int(a.序) > int(b.序))) txt = extra.text; } catch (e) { /* 壞的就不用 */ } }
   /* 修正2 M6：舊頁沒存進去的快照。只有磁碟上的版次仍等於它的基準版次（交出後沒有別人寫過）才採用，採用後由本頁補存 */
   let 採用 = false;
-  if (extra && typeof extra.snap === 'string') { try { const a = obj(JSON.parse(extra.snap)), b = txt === null ? null : obj(JSON.parse(txt)); if (a.v === V && int(b ? b.序 : 0) === int(extra.基準) && int(a.序) > int(extra.基準)) { txt = extra.snap; 採用 = true; } } catch (e) { /* 壞的就不用 */ } }
+  if (extra && typeof extra.snap === 'string') { try { const a = obj(JSON.parse(extra.snap)), b = txt === null ? null : obj(JSON.parse(txt)); if (可讀(a.v) && int(b ? b.序 : 0) === int(extra.基準) && int(a.序) > int(extra.基準)) { txt = extra.snap; 採用 = true; } } catch (e) { /* 壞的就不用 */ } }
   let raw = null, bad = false; readOnly = false;
   if (txt !== null) { try { raw = JSON.parse(txt); } catch (e) { bad = true; } }
   const o = obj(raw);
@@ -318,6 +318,7 @@ if (LOCKS) {
       if (lost) return;
       if (!newer(Number(m.t0) || 0, String(m.id))) { post({ t: '拒絕', id: SID, to: m.id }); return; } /* 比我舊的分頁：叫它退出 */
       if (have && pending && !readOnly) save(); /* 修正2 M6：交出前先補存一次 */
+      if (have && pending && !readOnly && !(Number(m.V) >= V)) { post({ t: '拒絕', id: SID, to: m.id }); return; } /* M09：對方是舊版、讀不了本頁還沒存進去的進度：不交出，繼續補存 */
       const text = lastText, seq = (() => { try { return int(obj(JSON.parse(text)).序); } catch (e) { return 0; } })();
       let snap = null; if (have && pending && !readOnly) { const d = JSON.parse(JSON.stringify(D)); d.v = V; d.序 = seq + 1; snap = JSON.stringify(d); } /* 仍寫不進去：把待存快照連同基準版次交給新頁 */
       if (have) { 失去擁有權(() => post({ t: '交接', id: SID, to: m.id, text, 序: seq, snap, 基準: seq })); /* 同步結算都在這之前完成；先停寫入再交出 */
@@ -330,7 +331,7 @@ if (LOCKS) {
   navigator.locks.request(LOCK, { mode: 'exclusive', ifAvailable: true }, lock => { if (!lock) return null; if (!拿到(交接)) return null; return new Promise(r => { hold = r; }); }).then(() => {
     if (have || lost) return;
     /* 別頁持有：請它交出，排隊等；約 1.5 秒沒回應（凍結）才搶 */
-    post({ t: '請交出', id: SID, t0: T0 });
+    post({ t: '請交出', id: SID, t0: T0, V });
     wait = new AbortController();
     要鎖({ signal: wait.signal });
     stealT = setTimeout(() => { if (have || lost) return; if (wait) { wait.abort(); wait = null; } 要鎖({ steal: true }); }, 1500);
@@ -453,7 +454,7 @@ export const 成長 = {
     const w = D.戰績; w.擊落 += r.擊落 | 0; w.su57擊落 += r.su57 | 0; w.遊玩秒 += Math.round(r.秒 || 0);
     if (r.新出擊) w.出擊++;
     const 關 = clamp(r.關 | 0, 0, 4);
-    if (r.模式 === '座艙' && r.過關 && 難度表.includes(r.難度)) { const c = D.座艙[r.難度], i = clamp(r.關 | 0, 0, 2), s = Math.max(1, Math.round(r.秒 || 0)); c.過[i] = 1; c.秒[i] = c.秒[i] ? Math.min(c.秒[i], s) : s; }
+    if (r.模式 === '座艙' && r.過關 && 難度表.includes(r.難度)) { const c = D.座艙[r.難度], i = clamp(r.關 | 0, 0, 4), s = Math.max(1, Math.round(r.秒 || 0)); c.過[i] = 1; c.秒[i] = c.秒[i] ? Math.min(c.秒[i], s) : s; }
     if (r.過關) { w.過關++; if (r.模式 !== '無盡' && r.模式 !== '座艙' && 難度表.includes(r.難度)) { /* 座艙任務不動戰役星等 */ const a = D.星[r.難度]; a[關] = Math.max(a[關], clamp(r.星 | 0, 0, 3)); if (r.全破) D.全破[r.難度] = 1; } }
     if (r.陣亡) w.陣亡++;
     for (const b of Array.isArray(r.首領種類) ? r.首領種類 : []) if (首領.includes(b)) w.首領[b] = (w.首領[b] | 0) + 1;

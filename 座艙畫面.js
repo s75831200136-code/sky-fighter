@@ -14,15 +14,22 @@ const st = { scene: -1, t: 0, frame: 0, shake: 0, red: 0, crack: 0, crackP: [0, 
 
 /* ───────── 敵機型別 → Tripo 模型與放大倍率（座艙模式的世界比例；甲房的命中半徑請對齊下表） ───────── */
 const FOE = { /* 看圖修正：飛機視覺放大（戰機 ×1.8、Tu95 2.2），讓纏鬥距離認得出機型；放大後模型半長仍小於甲房命中半徑 r，不必改 r */
+  walker: ['步行機甲', 64], flymech: ['飛行機甲', 27], space: ['空天戰機', 1.6],
   drone: ['無人機', 1.8], su35: ['Su35', 1.8], su57: ['Su57', 1.8], tu95: ['Tu95', 2.2], destroyer: ['驅逐艦', 3], boss: ['首領', 5],
   /* 別名（沿用戰役的型別名也可以） */
   interceptor: ['Su35', 1.8], felon: ['Su57', 1.8], gunship: ['Tu95', 2.2], warship: ['驅逐艦', 3], carrier: ['首領', 5],
   無人機: ['無人機', 1.8], Su35: ['Su35', 1.8], Su57: ['Su57', 1.8], Tu95: ['Tu95', 2.2], 驅逐艦: ['驅逐艦', 3], 首領: ['首領', 5]
 };
-const FOE_BATCH = { 無人機: 8, Su35: 8, Su57: 6, Tu95: 6, 驅逐艦: 4, 首領: 2 };
+const FOE_BATCH = { 無人機: 8, Su35: 8, Su57: 6, Tu95: 6, 驅逐艦: 4, 首領: 4, 空天戰機: 2 };
+/* 第五批：駕駛艙專用的 Tripo 模型，進任務前才載入（不拖慢標題）。rotY 把模型正面轉到 +Z；fit：unit＝高度 1、base＝底部貼 0；box＝三邊各縮成 1（山壁、石拱照碰撞尺寸拉伸） */
+const EXTRA = {
+  步行機甲: { rotY: -Math.PI / 2, fit: 'unit', cap: 3 }, 飛行機甲: { rotY: -Math.PI / 2, fit: 'mid', cap: 2 },
+  山壁: { rotY: 0, fit: 'box', cap: 16, land: 1 }, 山壁遠: { rotY: 0, fit: 'box', cap: 90, land: 1 }, 岩山遠: { rotY: 0, fit: 'box', cap: 40, land: 1 }, 雪峰遠: { rotY: 0, fit: 'box', cap: 44, land: 1 }, 石拱: { rotY: 0, fit: 'box', cap: 6, land: 1 }
+};
+const 任務模型 = t => t === 3 ? Object.keys(EXTRA).filter(k => k !== '雪峰遠') : t === 4 ? ['雪峰遠'] : t === 0 ? ['飛行機甲'] : [];
 /* 座艙模型（總監用 Tripo 生成，到位後放 模型/座艙.glb）。沒有檔案時改用目前座機模型，鏡頭放在座艙罩正上方看機鼻。
    rotY：模型機頭原始方向轉成 -Z 要轉的角度；width：正規化寬度；eye：眼睛位置（盒子比例 0～1，x 左→右、y 下→上、z 前→後） */
-const COCKPIT = { file: '模型/座艙.glb?v=20270102084226', rotY: -Math.PI / 2, width: 1.0, eye: [0.5, 0.82, 1.05], eyeP: [0.5, 0.885, 1.28], maxTris: 30000 }; /* eyeP：直向（寬高比 ≤0.6）的眼睛，往後、往上移讓 HUD 支架變窄、儀表板下沉；寬高比 0.6～1 之間線性過渡 */ /* 實測：座艙.glb 儀表板面向 +X（飛行員在 +X 側往 -X 看），轉 -90° 讓視線朝 -Z */
+const COCKPIT = { file: '模型/座艙.glb?v=20270102091544', rotY: -Math.PI / 2, width: 1.0, eye: [0.5, 0.82, 1.05], eyeP: [0.5, 0.885, 1.28], maxTris: 30000 }; /* eyeP：直向（寬高比 ≤0.6）的眼睛，往後、往上移讓 HUD 支架變窄、儀表板下沉；寬高比 0.6～1 之間線性過渡 */ /* 實測：座艙.glb 儀表板面向 +X（飛行員在 +X 側往 -X 看），轉 -90° 讓視線朝 -Z */
 const HUD_FX = false; /* true＝畫面也畫高 G／紅閃／裂痕（甲房 HUD 已畫，預設關） */
 /* 座艙三個黑螢幕的位置（座艙.glb 轉向後的模型座標：左上、右上、左下；由預覽頁點選量得） */
 const SCREENS = [[[-0.2875, 0.0695, -0.0399], [-0.1426, 0.0718, -0.0395], [-0.3118, -0.0312, -0.0355]],
@@ -34,7 +41,9 @@ const CLOUD_CELL = 650, CLOUD_R = 5200, PUFF_CAP = 420, SMOKE_CAP = 900;
 const SCN = [
   { fogN: 350, fogF: 6400, deck: 0.42, deckY: 95, cuY: [170, 420], tower: 0.8, rain: 0 },
   { fogN: 300, fogF: 6000, deck: 0.38, deckY: 110, cuY: [160, 380], tower: 1.0, rain: 0 },
-  { fogN: 160, fogF: 3600, deck: 0.62, deckY: 120, cuY: [150, 360], tower: 1.0, rain: 1 }
+  { fogN: 160, fogF: 3600, deck: 0.62, deckY: 120, cuY: [150, 360], tower: 1.0, rain: 1 },
+  { fogN: 260, fogF: 3000, deck: 0, deckY: 0, cuY: [440, 640], tower: 0.5, rain: 0, sea: 0x4f6652 }, /* 峽谷：谷底是河 */
+  { fogN: 420, fogF: 5000, deck: 0.1, deckY: 60, cuY: [450, 640], tower: 0.8, rain: 0, sea: 0x24465c } /* 雪峰：冰洋 */
 ];
 
 /* ───────── 初始化：只記下共用資源，真正建場景在第一次 enter ───────── */
@@ -42,7 +51,7 @@ export function init(shared) {
   if (!shared || !shared.renderer) { ok = false; throw new Error('座艙畫面：沒有 3D 共用資源（2D 模式或 WebGL 失敗）'); } /* 介面：遊戲.js 接到錯誤就改用備用畫面 */
   SH = shared; THREE = SH.THREE; R = SH.renderer; ok = true;
   T = { v: new THREE.Vector3(), v2: new THREE.Vector3(), v3: new THREE.Vector3(), q: new THREE.Quaternion(), q2: new THREE.Quaternion(), qFlip: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI),
-    m: new THREE.Matrix4(), m2: new THREE.Matrix4(), acM: new THREE.Matrix4(), s: new THREE.Vector3(), e: new THREE.Euler(), c: new THREE.Color(), Z: new THREE.Vector3(0, 0, 1), Y: new THREE.Vector3(0, 1, 0), pj: new THREE.Vector3() };
+    m: new THREE.Matrix4(), m2: new THREE.Matrix4(), acM: new THREE.Matrix4(), s: new THREE.Vector3(), e: new THREE.Euler(), c: new THREE.Color(), X: new THREE.Vector3(1, 0, 0), Z: new THREE.Vector3(0, 0, 1), Y: new THREE.Vector3(0, 1, 0), pj: new THREE.Vector3() };
   return true;
 }
 
@@ -210,6 +219,7 @@ function build() {
   const fx = (mode, k, o) => track(SH.fxMaterial(mode, P[k].map, o || {}, UC));
   const Inst = SH.Inst, Sim = SH.Sim;
   for (const k in FOE_BATCH) B[k] = new Inst(P[k], lit(k, k === '驅逐艦' ? { metal: 0.35, rough: 0.55 } : undefined), FOE_BATCH[k], 0);
+  B.fix = new Inst(P.維修, lit('維修', { metal: 0.3, rough: 0.5 }), 8, 0); B.ammo = new Inst(P.強化, lit('強化', { metal: 0.3, rough: 0.5 }), 8, 0);
   B.prop = new Inst(P.螺旋槳, fx('BLUR', '螺旋槳'), 24, 3);
   B.mslOwn = new Inst(P.飛彈, lit('飛彈', { metal: 0.4, rough: 0.45 }), 16, 0);
   B.mslFoe = new Inst(P.敵飛彈, lit('敵飛彈', { metal: 0.4, rough: 0.45 }), 16, 0);
@@ -233,13 +243,13 @@ function build() {
 
 /* ───────── 場景時段 ───────── */
 function applyScene(i) {
-  i = Math.max(0, Math.min(2, i | 0)); st.scene = i;
+  i = Math.max(0, Math.min(SCN.length - 1, i | 0)); st.scene = i;
   const s = SH.STAGES[i], c = SCN[i], sd = new THREE.Vector3(...s.sun).normalize();
   UC.uSunDir.value.copy(sd); UC.uSunCol.value.set(s.sunCol).multiplyScalar(s.sunI / 3);
   UC.uAmb.value.set(s.hemiS).multiplyScalar(s.hemiI * 1.1); UC.uFogCol.value.set(s.fog); UC.uNight.value = s.storm ? 1 : 0;
-  UC.uFogNear.value = c.fogN; UC.uFogFar.value = c.fogF; UC.uCloudCol.value.set(s.cloud); UC.uCloudSh.value.set(s.cloudSh); UC.uSeaCol.value.set(s.sea);
+  UC.uFogNear.value = c.fogN; UC.uFogFar.value = c.fogF; UC.uCloudCol.value.set(s.cloud); UC.uCloudSh.value.set(s.cloudSh); UC.uSeaCol.value.set(c.sea ?? s.sea);
   for (const [L, H] of [[sun, hemi], [sun2, hemi2]]) { L.color.set(s.sunCol); L.intensity = s.sunI; L.position.copy(sd).multiplyScalar(50); L.target.position.set(0, 0, 0); H.color.set(s.hemiS); H.groundColor.set(s.hemiG); H.intensity = s.hemiI; }
-  st.hemiI = s.hemiI; st.ckK = [1, 0.85, 0.42][i]; st.ckAmb.intensity = [0.4, 0.42, 0.32][i]; st.ckLamp.intensity = [0.35, 0.4, 0.5][i]; /* 座艙內部亮度：夜裡座艙在陰影中，不可比外面亮 */
+  st.hemiI = s.hemiI; st.ckK = [1, 0.85, 0.42, 0.95, 1][i]; st.ckAmb.intensity = [0.4, 0.42, 0.32, 0.4, 0.4][i]; st.ckLamp.intensity = [0.35, 0.4, 0.5, 0.35, 0.35][i]; /* 座艙內部亮度：夜裡座艙在陰影中，不可比外面亮 */
   scene.environment = ckScene.environment = SH.envTargets[i] || null;
   const u = sky.material.uniforms; u.uZen.value.set(s.zen); u.uMid.value.set(s.mid); u.uHor.value.set(s.hor); u.uSunC.value.set(s.sunCol);
   const su = sea.material.uniforms; su.uZen.value.set(s.zen); su.uHor.value.set(s.hor); su.uGlint.value = s.storm ? 0.25 : s.glint[1] * 0.8 + 0.2; /* 雷雨夜：月光反光弱 */ su.uLift.value.setRGB(...(s.storm ? [0.010, 0.016, 0.026] : [0, 0, 0]));
@@ -248,10 +258,34 @@ function applyScene(i) {
   R.toneMappingExposure = s.exp;
 }
 
+/* ───────── 第五批：山壁、石拱、機甲 ───────── */
+const XP = {}; /* 已載入的額外模型 */
+function fitExtra(list, c) { const o = list[0], g = o.geo; if (c.rotY) g.applyMatrix4(new THREE.Matrix4().makeRotationY(c.rotY)); g.computeBoundingBox(); const b = g.boundingBox, z = b.getSize(new THREE.Vector3()), m = b.getCenter(new THREE.Vector3()), k = c.fit === 'box' ? [1 / z.x, 1 / z.y, 1 / z.z] : [1 / z.y, 1 / z.y, 1 / z.y];
+  g.translate(-m.x, c.fit === 'mid' ? -m.y : -b.min.y, -m.z); g.applyMatrix4(new THREE.Matrix4().makeScale(...k)); g.computeBoundingBox(); g.computeBoundingSphere(); if (o.map) o.map.anisotropy = c.land ? 8 : 4; return { geo: g, map: o.map, box: g.boundingBox.clone(), tris: (g.index ? g.index.count : g.attributes.position.count) / 3 }; }
+/* 進任務前呼叫：把這個任務要的模型載好；缺檔時丟出錯誤，由 遊戲.js 決定改用沒有山壁的版本 */
+export async function 預載(task) {
+  const need = 任務模型(task | 0).filter(k => !XP[k]); let bad = null;
+  await Promise.all(need.map(async k => { for (let i = 0; i < 3 && !XP[k]; i++) { const l = await SH.loadExtra('模型/' + k + '.glb?v=20270102091544'); if (l) XP[k] = fitExtra(l, EXTRA[k]); else await new Promise(r => setTimeout(r, 300 + i * 400)); } if (!XP[k]) bad = k; }));
+  if (bad) throw new Error('模型載入失敗：' + bad);
+}
+function addExtraBatches() { for (const k in XP) if (!B[k]) { const c = EXTRA[k]; SH.parts[k] = SH.parts[k] || XP[k];
+  B[k] = new SH.Inst(XP[k], track(SH.litMaterial(XP[k].map, c.land ? { metal: 0, rough: 0.92, env: 0.35, rim: 0.22 } : { metal: 0.45, rough: 0.5, env: 0.9, rim: 1.1 }, UC)), c.cap, 0); scene.add(B[k].mesh); if (!c.land) FOE_BATCH[k] = c.cap; } }
+function drawLand(state) {
+  for (const k in XP) if (EXTRA[k].land && B[k]) B[k].begin(); B.fix.begin(); B.ammo.begin();
+  const L = state.地形, c = cam.position; if (L) {
+    for (const list of [L.inst, L.arch]) for (const o of list) {
+      const d = Math.hypot(o.x - c.x, o.z - c.z), R = Math.hypot(o.sx, o.sz, o.sy) / 2; if (d - R > SCN[st.scene].fogF || !visible(o.x, o.sy / 2, o.z, R)) continue;
+      const near = o.k === '石拱' ? '石拱' : o.k === '山壁' && d < 430 && B.山壁 && B.山壁.n < 15 ? '山壁' : o.k + '遠', I = B[near]; if (!I) continue;
+      T.m.compose(T.v.set(o.x, -1, o.z), T.q.setFromAxisAngle(T.Y, o.rot), T.s.set(o.sx, o.sy, o.sz)); I.add(T.m, o.c, o.c, o.c, 1, 0); }
+    for (const it of state.items || []) { if (it.got) continue; const d = Math.hypot(it.x - c.x, it.z - c.z); if (d > 900 || !visible(it.x, it.y, it.z, 10)) continue; T.m.compose(T.v.set(it.x, it.y, it.z), T.q.setFromAxisAngle(T.Y, st.t * 1.5), T.s.set(9, 9, 9)); B[it.type].add(T.m, 1, 1, 1, 1, 0.25); }
+  }
+  for (const k in XP) if (EXTRA[k].land && B[k]) B[k].end(); B.fix.end(); B.ammo.end();
+}
+
 /* ───────── 進入／離開 ───────── */
 export function enter(state) {
   if (!ok) return false;
-  if (!built) build();
+  if (!built) build(); addExtraBatches();
   if (!active) { st.expSave = R.toneMappingExposure; st.prSave = R.getPixelRatio(); st.pr = st.prSave; st.autoClear = R.autoClear; } /* 修正1 L06：重來會再次 enter（中間沒有 exit），只在第一次進入時保存主畫面參數 */
   active = true; st.scene = -1; st.t = 0; clearFx(); st.maxCalls = 0; st.maxTris = 0; st.maxOver = 0;
   applyScene(state ? state.scene : 0);
@@ -383,20 +417,21 @@ function drawWorld(state, t, dt) {
   for (const k in FOE_BATCH) B[k].begin(); B.prop.begin(); B.mslOwn.begin(); B.mslFoe.begin(); B.flame.begin(); B.glow.begin(); B.shot.begin();
   /* 敵機、艦艇 */
   for (let i = 0; i < foes.length; i++) {
-    const f = foes[i]; const def = FOE[f.type] || FOE.su35, file = def[0], sc = def[1], inst = B[file]; if (!inst || !f.q) continue;
-    const hit = Math.max(0, Math.min(1, +f.hit || 0)), y = file === '驅逐艦' ? (+f.y || 0) - (0.14 + Math.min(1, (+f.dead || 0) / 4) * 0.8) * SH.parts[file].box.max.y * sc : f.y; /* 船：吃水約一成半；擊沉時 4 秒沉下去 */
+    const f = foes[i]; let def = FOE[f.type] || FOE.su35; if (EXTRA[def[0]] && !B[def[0]]) def = FOE.boss; /* 機甲模型沒載到：改用母艦模型，不會看不見 */ const file = def[0], sc = def[1], inst = B[file]; if (!inst || !f.q) continue;
+    const hit = Math.max(0, Math.min(1, +f.hit || 0)), y = file === '步行機甲' ? f.y - 38.5 + Math.abs(Math.sin((f.age || 0) * 1.6)) * 0.5 : file === '驅逐艦' ? (+f.y || 0) - (0.14 + Math.min(1, (+f.dead || 0) / 4) * 0.8) * SH.parts[file].box.max.y * sc : f.y; /* 船：吃水約一成半；擊沉時 4 秒沉下去 */
     poseMatrix(T.acM, f.x, y, f.z, f.q, sc); if (!inst.add(T.acM, 1, 1, 1, hit, 0)) continue;
+    if (file === '飛行機甲') { const th = f.burner ? 1 : 0.45, fk = 0.85 + 0.15 * Math.sin(t * 47 + i); for (const sx of [-0.19, 0.19]) { T.m2.compose(T.v.set(sx, 0.3, -0.3), T.q.setFromAxisAngle(T.X, -0.45), T.s.set(0.1, 0.1, (0.28 + th * 0.55) * fk)); T.m.multiplyMatrices(T.acM, T.m2); B.flame.add(T.m, 1, 0.62, 0.3, 1); } T.v3.set(0, 0.25, -0.5).applyMatrix4(T.acM); trailPuff('j' + f.id, T.v3.x, T.v3.y, T.v3.z, 7, 1.6, 2, 7, 0.9, 0.22 + th * 0.15, dt); } /* 背部推進器 */
     if (FOE_NOZ[file]) flames(file, T.acM, f.burner ? 1 : 0.35, t + i, f.burner ? 1.3 : 1);
     if (file === 'Tu95') for (let p = 0; p < SH.PROPS.length; p++) { const P = SH.PROPS[p]; T.q.setFromAxisAngle(T.Z, t * 38 + p * 0.7);
       T.m2.compose(T.v.set(P[0], P[1], P[2]), T.q, T.s.set(1, 1, 1)); T.m.multiplyMatrices(T.acM, T.m2); B.prop.add(T.m, 1, 1, 1, 0.85); }
     const dead = +f.dead || 0;
     if (dead > 0 && dt > 0) { /* 擊破後：驅逐艦冒火下沉（4 秒）、母艦連環爆炸（3 秒） */
       const L = (SH.parts[file].box.max.z - SH.parts[file].box.min.z) * sc;
-      if (RND() < dt * (file === '首領' ? 7 : 3)) { T.v3.set((RND() - 0.5) * L * 0.8, (RND() - 0.2) * L * 0.15, (RND() - 0.5) * L * 0.5).applyQuaternion(T.q2.set(f.q[0], f.q[1], f.q[2], f.q[3])).add(T.v2.set(f.x, y, f.z));
-        explosion(T.v3.x, T.v3.y, T.v3.z, file === '首領' ? 3 : 2, T.v3.distanceTo(c)); }
+      if (RND() < dt * (file === '首領' || EXTRA[file] ? 7 : 3)) { T.v3.set((RND() - 0.5) * L * 0.8, (RND() - 0.2) * L * 0.15, (RND() - 0.5) * L * 0.5).applyQuaternion(T.q2.set(f.q[0], f.q[1], f.q[2], f.q[3])).add(T.v2.set(f.x, y, f.z));
+        explosion(T.v3.x, T.v3.y, T.v3.z, file === '首領' || EXTRA[file] ? 3 : 2, T.v3.distanceTo(c)); }
       trailPuff('d' + f.id, f.x, y + L * 0.1, f.z, 4, 6, L * 0.1, L * 0.3, 0.1, 0.7, dt); trailPuff('d2' + f.id, f.x + 1, y + L * 0.08 + st.t * 6 % 1, f.z, 4, 6, L * 0.08, L * 0.28, 0.12, 0.7, dt); }
     const hp = f.maxHp ? f.hp / f.maxHp : 1; /* 受損冒煙：血量一半以下拖黑煙，三成以下加火 */
-    if (hp < 0.5 && file !== '驅逐艦') { trailPuff('f' + f.id, f.x, f.y, f.z, 3 * sc, 2.6, 0.8 * sc, 3.2 * sc, hp < 0.3 ? 0.12 : 0.3, 0.55, dt);
+    if (hp < 0.5 && file !== '驅逐艦') { const sc = EXTRA[file] ? 3.5 : def[1]; trailPuff('f' + f.id, f.x, f.y, f.z, 3 * sc, 2.6, 0.8 * sc, 3.2 * sc, hp < 0.3 ? 0.12 : 0.3, 0.55, dt);
       if (hp < 0.3 && dt > 0 && RND() < 0.5) S.fire.spawn(f.x, f.y, f.z, 0, 0, 0, 0.25, 0.5 * sc, 1.1 * sc, 1, 0.7, 0.35, 0.9, { fin: 0.02 }); }
     if (file === '驅逐艦') { T.v3.set(0, 0, -4.2).applyMatrix4(T.acM); trailPuff('w' + f.id, T.v3.x, 0.5, T.v3.z, 5, 6, 2.5, 7, 0.95, 0.55, dt); } /* 艦尾白浪 */
   }
@@ -564,7 +599,7 @@ export function render(state, dt) {
     T.v.set(sx * (0.5 + RND() * 0.5), -0.1 + RND() * 0.25, -(1.0 + RND() * 1.2)).applyQuaternion(T.q).add(cam.position);
     S.trail.spawn(T.v.x, T.v.y, T.v.z, 0, 0, 0, 0.35, 0.25, 0.9, 1.15, 1.15, 1.2, 0.35 * gv, { ex: 6 + (RND() < 0.5 ? 1 : 0), fin: 0.03 }); }
   /* 物件與特效（三角面預算：先算物件，再分給特效，座艙固定保留 3 萬） */
-  const gp = drawWorld(state, t, dt), ck = st.ckGlb ? st.ckGlb.userData.tris : st.ckJet ? SH.parts[st.jetKey].tris : 0;
+  drawLand(state); const gp = drawWorld(state, t, dt) + 45000 * !!state.地形, ck = st.ckGlb ? st.ckGlb.userData.tris : st.ckJet ? SH.parts[st.jetKey].tris : 0;
   const bud = { v: Math.max(25000, TRI_BUDGET - gp - ck - 6000) };
   for (const k of ['spark', 'fire', 'ring', 'debris', 'smoke', 'splash', 'trail']) S[k].update(dt, 0, bud);
   drawClouds(dt);

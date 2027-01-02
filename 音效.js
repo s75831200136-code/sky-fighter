@@ -27,7 +27,7 @@ function ensure() {
 }
 
 /* ───────── 音檔 ───────── */
-const 音檔版 = '?v=20270102084226';
+const 音檔版 = '?v=20270102091544';
 const 清單 = { 爆小: 4, 爆中: 3, 爆大: 3, 機砲: 3, 飛彈: 2, 命中: 3, 中彈: 2, 轟炸: 1, 戰場: 1 };
 const clips = {}, last = {}, live = []; /* clips[名稱] = [{ buf, off }] */
 let loading = false, amb = null, ambOn = false, ambGain = null;
