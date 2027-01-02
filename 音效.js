@@ -27,7 +27,7 @@ function ensure() {
 }
 
 /* ───────── 音檔 ───────── */
-const 音檔版 = '?v=20270102123155';
+const 音檔版 = '?v=20270102135606';
 const 清單 = { 爆小: 4, 爆中: 3, 爆大: 3, 機砲: 3, 飛彈: 2, 命中: 3, 中彈: 2, 轟炸: 1, 戰場: 1 };
 const clips = {}, last = {}, live = []; /* clips[名稱] = [{ buf, off }] */
 let loading = false, amb = null, ambOn = false, ambGain = null;
@@ -203,7 +203,7 @@ export const 音效 = {
   hit3d(pan, dist) { if (!ok()) return; if (clip('命中', 0.14 / (1 + dist / 300), { pan, gap: 0.07 })) return; tone(ctx.currentTime, 'triangle', 900, 500, 0.04, 0.04); },
   enemyShot(pan, dist) { if (!ok()) return; clip('機砲', 0.08 / (1 + dist / 150), { pan, lp: 2500, gap: 0.1, rate: 0.85 }); },
   /* 引擎循環：level 0～1 隨油門，burner 後燃加低頻轟聲；null＝停止 */
-  engine(level, burner) {
+  engine(level, burner, v = 0) { /* v 0～1：速度，越快風切聲越響越尖 */
     if (level === null || level === undefined) { if (eng) { const e = eng; eng = null; const t = ctx.currentTime; e.g.gain.cancelScheduledValues(t); e.g.gain.setTargetAtTime(0, t, 0.15); setTimeout(() => { try { e.n.stop(); e.o.stop(); } catch (x) { /* */ } }, 800); } return; }
     if (!ctx || ctx.state !== 'running') return;
     if (!eng) {
@@ -212,13 +212,15 @@ export const 音效 = {
       const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 60; const of = ctx.createBiquadFilter(); of.type = 'lowpass'; of.frequency.value = 220;
       const og = ctx.createGain(); og.gain.value = 0.25; const g = ctx.createGain(); g.gain.value = 0;
       n.connect(f); f.connect(g); o.connect(of); of.connect(og); og.connect(g); g.connect(sfxBus); n.start(); o.start();
-      eng = { n, f, o, og, g, lv: -1 };
+      const wf = ctx.createBiquadFilter(); wf.type = 'bandpass'; wf.frequency.value = 900; wf.Q.value = 0.6; const wg = ctx.createGain(); wg.gain.value = 0; n.connect(wf); wf.connect(wg); wg.connect(g);
+      eng = { n, f, o, og, g, wf, wg, lv: -1 };
     }
-    const lv = Math.round(level * 40) / 40 + (burner ? 1 : 0); if (lv === eng.lv) return; eng.lv = lv;
+    const lv = Math.round(level * 40) / 40 + (burner ? 1 : 0) + Math.round(v * 20) * 10; if (lv === eng.lv) return; eng.lv = lv;
     const t = ctx.currentTime;
     eng.g.gain.setTargetAtTime(0.05 + level * 0.07 + (burner ? 0.05 : 0), t, 0.25);
     eng.f.frequency.setTargetAtTime(350 + level * 900 + (burner ? 900 : 0), t, 0.3);
     eng.o.frequency.setTargetAtTime(45 + level * 35 + (burner ? 15 : 0), t, 0.3);
+    eng.wg.gain.setTargetAtTime(Math.max(0, v - 0.25) * 2.2, t, 0.2); eng.wf.frequency.setTargetAtTime(700 + v * 2100, t, 0.25);
     eng.og.gain.setTargetAtTime(burner ? 0.5 : 0.22, t, 0.3);
   },
   /* 鎖定中：短嗶（k 越大音越高；呼叫頻率由 座艙.js 控制，越來越快） */

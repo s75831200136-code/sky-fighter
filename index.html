@@ -395,9 +395,10 @@ b { font-size: 22px; font-weight: 600; }
 .ckopt input { width: 24px; height: 24px; accent-color: #5dff9a; }
 #ck { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
 #ckTop { position: absolute; top: calc(var(--sat) + 6px); right: calc(var(--sar) + 8px); display: flex; gap: 6px; pointer-events: auto; }
-#ckStick { position: absolute; left: calc(var(--sal) + 18px); bottom: calc(var(--sab) + 18px); width: 132px; height: 132px; border-radius: 50%;
+#ckStick { position: absolute; left: calc(var(--sal) + 18px); bottom: calc(var(--sab) + 18px); --s: min(204px, calc(100vw - var(--sal) - var(--sar) - 274px)); width: var(--s); height: var(--s); /* 最大 204，窄螢幕自動縮到不碰右邊按鈕 */ border-radius: 50%;
   border: 1.5px solid rgba(93, 255, 154, .55); background: radial-gradient(rgba(93, 255, 154, .08), rgba(18, 20, 22, .25)); pointer-events: auto; touch-action: none; }
-#ckKnob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; border: 1.5px solid var(--g); background: rgba(93, 255, 154, .18); pointer-events: none; }
+#ckKnob { position: absolute; left: 50%; top: 50%; width: 42%; height: 42%; margin: -21% 0 0 -21%; border-radius: 50%; border: 1.5px solid var(--g); background: rgba(93, 255, 154, .18); pointer-events: none; }
+#ckStick::after { content: ''; position: absolute; inset: -20px; border-radius: 50%; } /* 圈外一點也算按到 */
 #ckBtns { position: absolute; right: calc(var(--sar) + 12px); bottom: calc(var(--sab) + 14px); display: grid; grid-template-columns: repeat(3, 68px); grid-auto-rows: 68px; gap: 8px; pointer-events: auto; }
 .ckb { width: 68px; height: 68px; border-radius: 50%; border: 1.5px solid rgba(93, 255, 154, .7); background: rgba(18, 20, 22, .35); color: var(--g); font-size: 14px; letter-spacing: .04em; padding: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center; touch-action: none; text-shadow: 0 0 3px #000; }
@@ -406,8 +407,8 @@ b { font-size: 22px; font-weight: 600; }
 .ckb.on { background: rgba(93, 255, 154, .35); color: #eafff0; }
 #ckFlr { border-color: rgba(255, 210, 90, .8); color: #ffd25a; }
 #scrCkEnd { background: rgba(14, 16, 18, .55); z-index: 3; }
-@media (max-width: 420px) { #ckStick { width: 120px; height: 120px; left: calc(var(--sal) + 10px); } #ckBtns { grid-template-columns: repeat(3, 64px); grid-auto-rows: 64px; gap: 6px; right: calc(var(--sar) + 8px); } .ckb { width: 64px; height: 64px; font-size: 13px; } }
-@media (max-height: 430px) { #ckStick { bottom: calc(var(--sab) + 10px); } #ckBtns { bottom: calc(var(--sab) + 8px); gap: 6px; grid-template-columns: repeat(3, 64px); grid-auto-rows: 64px; } .ckb { width: 64px; height: 64px; } }
+@media (max-width: 420px) { #ckStick { --s: clamp(96px, calc(100vw - var(--sal) - var(--sar) - 232px), 154px); left: calc(var(--sal) + 8px); } #ckStick::after { inset: -6px; } #ckBtns { grid-template-columns: repeat(3, 64px); grid-auto-rows: 64px; gap: 6px; right: calc(var(--sar) + 8px); } .ckb { width: 64px; height: 64px; font-size: 13px; } }
+@media (max-height: 430px) { #ckStick { --s: 166px; left: calc(var(--sal) + 10px); bottom: calc(var(--sab) + 8px); } #ckStick::after { inset: -8px; } #ckBtns { bottom: calc(var(--sab) + 8px); gap: 6px; grid-template-columns: repeat(3, 64px); grid-auto-rows: 64px; } .ckb { width: 64px; height: 64px; } }
 /* 第四批修正 1：駕駛艙中不跳提示框（L16，成就改列在結算面板）；平板結算字級 */
 body.ck-on #toasts { display: none; }
 #ceMeritD .ach { color: var(--c3); }
@@ -635,7 +636,7 @@ body.ck-on #toasts { display: none; }
   window.skyRetry = function () { try { sessionStorage.removeItem('sky_boot'); sessionStorage.removeItem('sky_reload'); } catch (e) {} location.reload(); };
 })();
 </script>
-<script type="module" src="遊戲.js?v=20270102123155" onload="skyOK('遊戲')" onerror="skyFail()"></script>
-<script type="module" src="機庫.js?v=20270102123155" onload="skyOK('機庫')" onerror="skyFail()"></script>
+<script type="module" src="遊戲.js?v=20270102135606" onload="skyOK('遊戲')" onerror="skyFail()"></script>
+<script type="module" src="機庫.js?v=20270102135606" onload="skyOK('機庫')" onerror="skyFail()"></script>
 </body>
 </html>

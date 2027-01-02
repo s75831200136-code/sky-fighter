@@ -4,7 +4,7 @@
    世界座標：X 右、Y 上、Z 南；海面 Y=0；機頭航向 0＝朝 -Z；1 單位＝1 個現有模型單位（戰機長約 3.2）。
    所有看得到的物件與特效都用 Tripo 模型（雲與煙用 Tripo 雲模型算出的雲圖集）；程式只負責移動、縮放、旋轉、透明度、發光、天空底色與霧、海面起伏、畫面邊緣光影。 */
 
-import { H as 巨高, 歸屬, 部位表 as 巨部位, 關節號 as 巨節, 世界膠囊, 膠囊, 蒙皮 as 巨點 } from './座艙巨人.js?v=20270102123155'; /* 第六批：巨人的關節矩陣與部位（和碰撞同一份） */
+import { H as 巨高, 歸屬, 部位表 as 巨部位, 關節號 as 巨節, 世界膠囊, 膠囊, 蒙皮 as 巨點 } from './座艙巨人.js?v=20270102135606'; /* 第六批：巨人的關節矩陣與部位（和碰撞同一份） */
 
 let SH = null, THREE = null, R = null, built = false, active = false, ok = false;
 let scene, cam, ckScene, ckCam, UC, UK, sky, sea, overlay, hemi, sun, hemi2, sun2, flashLight;
@@ -33,7 +33,7 @@ const EXTRA = {
 const 任務模型 = t => t === 3 ? ['步行機甲', '飛行機甲', '山壁', '山壁遠', '岩山遠', '石拱'] : t === 4 ? ['雪峰遠'] : t === 0 ? ['巨型機器人', '城鎮', '城鎮遠', '廢墟街區', '廢墟街區遠'] : [];
 /* 座艙模型（總監用 Tripo 生成，到位後放 模型/座艙.glb）。沒有檔案時改用目前座機模型，鏡頭放在座艙罩正上方看機鼻。
    rotY：模型機頭原始方向轉成 -Z 要轉的角度；width：正規化寬度；eye：眼睛位置（盒子比例 0～1，x 左→右、y 下→上、z 前→後） */
-const COCKPIT = { file: '模型/座艙.glb?v=20270102123155', rotY: -Math.PI / 2, width: 1.0, eye: [0.5, 0.82, 1.05], eyeP: [0.5, 0.885, 1.28], maxTris: 30000 }; /* eyeP：直向（寬高比 ≤0.6）的眼睛，往後、往上移讓 HUD 支架變窄、儀表板下沉；寬高比 0.6～1 之間線性過渡 */ /* 實測：座艙.glb 儀表板面向 +X（飛行員在 +X 側往 -X 看），轉 -90° 讓視線朝 -Z */
+const COCKPIT = { file: '模型/座艙.glb?v=20270102135606', rotY: -Math.PI / 2, width: 1.0, eye: [0.5, 0.82, 1.05], eyeP: [0.5, 0.885, 1.28], maxTris: 30000 }; /* eyeP：直向（寬高比 ≤0.6）的眼睛，往後、往上移讓 HUD 支架變窄、儀表板下沉；寬高比 0.6～1 之間線性過渡 */ /* 實測：座艙.glb 儀表板面向 +X（飛行員在 +X 側往 -X 看），轉 -90° 讓視線朝 -Z */
 const HUD_FX = false; /* true＝畫面也畫高 G／紅閃／裂痕（甲房 HUD 已畫，預設關） */
 /* 座艙三個黑螢幕的位置（座艙.glb 轉向後的模型座標：左上、右上、左下；由預覽頁點選量得） */
 const SCREENS = [[[-0.2875, 0.0695, -0.0399], [-0.1426, 0.0718, -0.0395], [-0.3118, -0.0312, -0.0355]],
@@ -245,7 +245,33 @@ function build() {
   B.puff = new Inst(qp, puffMat(false), PUFF_CAP, -20);
   B.trail = new Inst(qp, puffMat(true), SMOKE_CAP, 5); S.trail = new Sim(B.trail);
   for (const k in B) scene.add(B[k].mesh);
+  建氣流();
   built = true;
+}
+
+/* ───────── 速度感：近處掠過的氣流線與雲絲（位置全在著色器裡算，一次繪製、約 560 三角面） ───────── */
+let 氣流 = null;
+function 建氣流() {
+  const N1 = 230, N2 = 52, n = N1 + N2, g = track(new THREE.InstancedBufferGeometry()), sd = new Float32Array(n * 4);
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]), 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
+  for (let i = 0; i < n; i++) { sd[i * 4] = hash(i, 71); sd[i * 4 + 1] = hash(i, 72); sd[i * 4 + 2] = hash(i, 73); sd[i * 4 + 3] = i < N1 ? hash(i, 74) * 0.9 : 1 + hash(i, 75) * 0.9; }
+  g.setAttribute('aS', new THREE.InstancedBufferAttribute(sd, 4)); g.instanceCount = n;
+  const m = track(new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uVel: { value: new THREE.Vector3(0, 0, -1) }, uSpd: { value: 56 }, uCol: UC.uCloudCol },
+    vertexShader: `attribute vec4 aS; uniform vec3 uVel; uniform float uSpd; varying vec2 vP; varying float vA; varying float vK; varying float vR;
+    void main() { float k = step(1.0, aS.w), r1 = fract(aS.w); vec3 B = mix(vec3(84.0), vec3(250.0, 170.0, 250.0), k);
+      vec3 r = mod(aS.xyz * B - cameraPosition, B) - B * 0.5; vec3 c = (viewMatrix * vec4(r + cameraPosition, 1.0)).xyz, d = normalize((viewMatrix * vec4(uVel, 0.0)).xyz);
+      vec3 s = normalize(cross(d, c) + vec3(1e-5)); float w = mix(0.05 + 0.07 * r1, 8.0 + 14.0 * r1, k), L = mix(uSpd * 0.075, w * 1.5 + uSpd * 0.2, k);
+      vec3 q = abs(r) / B; float e = 1.0 - smoothstep(0.36, 0.5, max(q.x, max(q.y, q.z))), z = -c.z, a = length(c.xy) / max(z, 0.1);
+      float kv = smoothstep(45.0, 130.0, uSpd);
+      vA = e * mix(smoothstep(3.0, 9.0, z) * smoothstep(0.16, 0.5, a) * (0.3 + 0.55 * kv), smoothstep(14.0, 46.0, z) * smoothstep(0.05, 0.3, a) * (0.5 + 0.2 * kv), k);
+      vP = position.xy * 2.0; vK = k; vR = r1 * 40.0;
+      gl_Position = vA < 0.004 || z < 1.0 ? vec4(0.0, 0.0, 2.0, 1.0) : projectionMatrix * vec4(c + d * position.y * L + s * position.x * w, 1.0); }`,
+    fragmentShader: `uniform vec3 uCol; varying vec2 vP; varying float vA; varying float vK; varying float vR;
+    float h(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5); }
+    float ns(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+    void main() { float a; if (vK < 0.5) a = (1.0 - vP.x * vP.x) * (1.0 - vP.y * vP.y); else { float n = ns(vP * vec2(3.0, 1.3) + vR) * 0.65 + ns(vP * vec2(7.0, 2.6) + vR) * 0.35; a = smoothstep(1.0, 0.0, length(vP)) * smoothstep(0.25, 0.8, n) * 1.6; }
+      gl_FragColor = vec4(mix(uCol, vec3(1.0), 0.5), min(1.0, a) * vA); if (gl_FragColor.a < 0.004) discard; }` }));
+  氣流 = new THREE.Mesh(g, m); 氣流.frustumCulled = false; 氣流.renderOrder = 6; scene.add(氣流);
 }
 
 /* ───────── 場景時段 ───────── */
@@ -272,11 +298,11 @@ function fitExtra(list, c) { const o = list[0], g = o.geo; if (c.rotY) g.applyMa
 /* 進任務前呼叫：把這個任務要的模型載好；缺檔時丟出錯誤，由 遊戲.js 決定改用沒有山壁的版本 */
 export async function 預載(task) {
   const all = 任務模型(task | 0).filter(k => !XP[k] && !載中.has(k)), need = all.filter(k => !EXTRA[k].opt), 選 = all.filter(k => EXTRA[k].opt); let bad = null;
-  const 載 = async k => { for (let i = 0; i < 3 && !XP[k]; i++) { const l = await SH.loadExtra('模型/' + k + '.glb?v=20270102123155'); if (l) XP[k] = fitExtra(l, EXTRA[k]); else await new Promise(r => setTimeout(r, 300 + i * 400)); } if (!XP[k] && !EXTRA[k].opt) bad = k; };
+  const 載 = async k => { for (let i = 0; i < 3 && !XP[k]; i++) { const l = await SH.loadExtra('模型/' + k + '.glb?v=20270102135606'); if (l) XP[k] = fitExtra(l, EXTRA[k]); else await new Promise(r => setTimeout(r, 300 + i * 400)); } if (!XP[k] && !EXTRA[k].opt) bad = k; };
   /* 城鎮模型、地面圖是選配：最多等 6 秒，沒到就先進場，到了再補上；只有首領模型是必需 */
   const 補上 = () => { if (!active || !built) return; try { addExtraBatches(); if (land && 地圖) land.material.uniforms.uTown.value = 地圖; } catch (e) { console.warn(e); } }; /* 每個檔一到就各自補上 */
   const 補 = async () => { await Promise.all(選.map(async k => { 載中.add(k); try { await 載(k); } finally { 載中.delete(k); 補上(); } })); };
-  const 圖片 = async () => { if ((task | 0) !== 0 || 地圖 || 載中.has('圖')) return; 載中.add('圖'); try { const tx = await new THREE.TextureLoader().loadAsync(new URL('圖/城鎮地面.webp?v=20270102123155', import.meta.url).href); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 8; 地圖 = tx; } catch (e) { /* 用素色地面 */ } finally { 載中.delete('圖'); 補上(); } };
+  const 圖片 = async () => { if ((task | 0) !== 0 || 地圖 || 載中.has('圖')) return; 載中.add('圖'); try { const tx = await new THREE.TextureLoader().loadAsync(new URL('圖/城鎮地面.webp?v=20270102135606', import.meta.url).href); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 8; 地圖 = tx; } catch (e) { /* 用素色地面 */ } finally { 載中.delete('圖'); 補上(); } };
   const 選配 = Promise.all([補(), 圖片()]).catch(() => {});
   await Promise.all([...need.map(載), Promise.race([選配, new Promise(r => setTimeout(r, 6000))])]);
   if (bad) throw new Error('模型載入失敗：' + bad);
@@ -736,6 +762,8 @@ export function render(state, dt) {
   const bud = { v: Math.max(25000, TRI_BUDGET - gp - ck - 6000) };
   for (const k of ['spark', 'fire', 'ring', 'debris', 'smoke', 'splash', 'trail']) S[k].update(dt, 0, bud);
   drawClouds(dt);
+  { const v = Math.hypot(p.vx, p.vy, p.vz); 氣流.visible = p.alive !== false && v > 5; if (氣流.visible) { 氣流.material.uniforms.uVel.value.set(p.vx, p.vy, p.vz); 氣流.material.uniforms.uSpd.value = v; } }
+  if (p.burner && !st.燃前) st.shake = Math.max(st.shake, 0.55); st.燃前 = !!p.burner; /* 點燃後燃的一下推背震動 */
   /* 畫面邊緣光影 */
   st.red = Math.max(0, st.red - dt * 2.0); st.flash = Math.max(0, st.flash - dt * 2.5);
   const lowHp = p.maxHp ? 1 - p.hp / p.maxHp : 0; st.crack = Math.max(lowHp > 0.7 ? 0.35 : 0, st.crack - dt * 0.35);

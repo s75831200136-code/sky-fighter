@@ -1,8 +1,8 @@
 /* 天際戰機：玩法主程式（ES module）
    建立並更新 window.G（規格見 交接.md），載入 畫面3D.js；失敗時改用內建 2D 備用畫面。 */
-import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270102123155';
-import { 音效 } from './音效.js?v=20270102123155';
-import { 成長, 強化卡, 搭配, 卡 as 卡表, 難度表 } from './成長.js?v=20270102123155';
+import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270102135606';
+import { 音效 } from './音效.js?v=20270102135606';
+import { 成長, 強化卡, 搭配, 卡 as 卡表, 難度表 } from './成長.js?v=20270102135606';
 
 const FW = 720, FH = 960, DT = 1 / 60, MAX_EB = 220, MAX_PB = 320;
 const qs = new URLSearchParams(location.search);
@@ -1254,11 +1254,11 @@ const booted = new Promise(r => { bootDone = r; }); /* 看圖修正 1：3D 還�
 const ckSfx = {
   shot: () => 音效.shot(), hurt: () => 音效.hurt(), missile: (a, pan) => 音效.missile((pan || 0) * 480),
   boom: (size, pan, d) => 音效.boom3d(size, pan, d), hit: (a, pan, d) => 音效.hit3d(pan, d), enemyShot: (a, pan, d) => 音效.enemyShot(pan, d), flare: () => 音效.flare(),
-  engine: (lv, ab) => 音效.engine(lv, ab), lockBeep: k => 音效.lockBeep(k), lockOn: () => 音效.lockOn(), alarmBeep: () => 音效.alarmBeep(), pullUp: () => 音效.pullUp()
+  engine: (lv, ab, v) => 音效.engine(lv, ab, v), lockBeep: k => 音效.lockBeep(k), lockOn: () => 音效.lockOn(), alarmBeep: () => 音效.alarmBeep(), pullUp: () => 音效.pullUp()
 };
 const ckMenuOpen = () => !$('scrCk').classList.contains('hidden');
 function ensureCk() {
-  if (!ckLoad) ckLoad = within(import('./座艙.js?v=20270102123155' + (ckModTries ? '?r=' + ckModTries : '')), 15000, '駕駛艙模組沒有回應').then(m => { if (!CK) { CK = m.座艙; CK.bindControls(document); CK.setAspect(vw / Math.max(1, vh)); } }).catch(err => { ckLoad = null; ckModTries++; throw err; }); /* L03：逾時或失敗不記住，下次換網址重試 */
+  if (!ckLoad) ckLoad = within(import('./座艙.js?v=20270102135606' + (ckModTries ? '?r=' + ckModTries : '')), 15000, '駕駛艙模組沒有回應').then(m => { if (!CK) { CK = m.座艙; CK.bindControls(document); CK.setAspect(vw / Math.max(1, vh)); } }).catch(err => { ckLoad = null; ckModTries++; throw err; }); /* L03：逾時或失敗不記住，下次換網址重試 */
   return ckLoad.then(() => booted).then(ensureView);
 }
 /* 3D 座艙畫面：只有開機後確定沒有 3D（?2d 或 WebGL 失敗）才直接用備用畫面；
@@ -1270,7 +1270,7 @@ function ensureView() {
     try {
       let sh = null; for (let i = 0; i < 600 && !(sh = R3D.shared && R3D.shared()); i++) await new Promise(r => setTimeout(r, 100));
       if (!sh) throw new Error('3D 共用資源逾時');
-      if (!CKV) CKV = await within(import('./座艙畫面.js?v=20270102123155' + (ckTries ? '?r=' + ckTries : '')), 15000, '座艙畫面沒有回應');
+      if (!CKV) CKV = await within(import('./座艙畫面.js?v=20270102135606' + (ckTries ? '?r=' + ckTries : '')), 15000, '座艙畫面沒有回應');
       CKV.init(sh); CKVok = true;
     } catch (err) { ckTries++; CKV = null; CKVok = false; console.warn('座艙畫面暫時無法使用，這次用備用畫面，下次進入再試：', err && err.message); }
     finally { ckViewP = null; }
@@ -1741,7 +1741,7 @@ function setProgress(p) {
 const within = (p, ms, msg) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error(msg), { hang: true })), ms); })]).finally(() => clearTimeout(t)); };
 /* 網路不穩時重試 3 次（每次最多等 15 秒）；明確失敗才自動重新整理一次，都不行才改 2D */
 async function load3D() {
-  const src = './畫面3D.js?v=20270102123155', KEY = 'sky_reload';
+  const src = './畫面3D.js?v=20270102135606', KEY = 'sky_reload';
   for (let i = 0; ; i++) {
     try {
       const m = await within(import(src + (i ? (src.includes('?') ? '&' : '?') + 'r=' + i : '')), 15000, '3D 模組沒有回應');

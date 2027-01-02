@@ -2,8 +2,8 @@
    不依賴 DOM 與 three（可在 node 模擬）；畫面由 座艙畫面.js（乙房）讀 state 來畫。規格見 任務/第四批_介面.md。
    座標：X 右、Y 上、Z 南；航向 0＝機頭朝 -Z；海面 Y=0；戰區半徑 1500、高度 20～500。四元數 [x,y,z,w]，順序同 three.js（Euler 'YXZ'）。 */
 
-import { 建地形, 高, 實心, 看得到, 法線, 穿拱, 撞拱, 空地, 中線, 盆地, 谷口, 半寬, 稜線 } from './座艙地形.js?v=20270102123155';
-import { 建首領, 部位表 as 巨部位, 階段表 as 巨階段, 世界膠囊 } from './座艙巨人.js?v=20270102123155'; /* 第六批：巨人首領（招式、部位、姿勢） */
+import { 建地形, 高, 實心, 看得到, 法線, 穿拱, 撞拱, 空地, 中線, 盆地, 谷口, 半寬, 稜線 } from './座艙地形.js?v=20270102135606';
+import { 建首領, 部位表 as 巨部位, 階段表 as 巨階段, 世界膠囊 } from './座艙巨人.js?v=20270102135606'; /* 第六批：巨人首領（招式、部位、姿勢） */
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const TAU = Math.PI * 2, DEG = Math.PI / 180;
 const wrap = a => a - TAU * Math.round(a / TAU);
@@ -64,7 +64,7 @@ const 敵 = {
 const 難度 = { 一般: { hp: 0.9, dmg: 0.82, acc: 0.9, fire: 0.9 }, 老手: { hp: 1.12, dmg: 1, acc: 1.1, fire: 1 }, 王牌: { hp: 1.5, dmg: 1.3, acc: 1.4, fire: 1.25 } };
 
 /* 第六批：巨人關的平衡旋鈕（傷＝玩家受傷倍率、血＝部位血量倍率；用 node 模擬調） */
-export const 巨調 = { 一般: { 傷: 0.58, 血: 0.62 }, 老手: { 傷: 0.55, 血: 0.5 }, 王牌: { 傷: 0.42, 血: 0.31 } };
+export const 巨調 = { 一般: { 傷: 0.95, 血: 0.66 }, 老手: { 傷: 0.97, 血: 0.55 }, 王牌: { 傷: 0.9, 血: 0.4 } };
 /* ───────── 任務 ───────── */
 /* 波次：need＝前面各波剩下 ≤ need 架（必要目標）時出現；foes：[種類, 數量, 選項]；opt.esc＝護衛同波第一架 */
 export const 任務表 = [
@@ -113,6 +113,8 @@ const state = {
 /* 輸入：-1～1；鍵盤由 遊戲.js 傳入 keys（Set of e.code），觸控由 bindControls 寫入 touch */
 const touch = { x: 0, y: 0, gun: false, msl: false, ab: false, flr: false, brk: false };
 let aspect = 16 / 10; /* 畫面寬高比：直向螢幕加大垂直視角，水平至少約 58° */
+/* 飛行速度（單位/秒）：巨人關首領極大，飛快一些才有速度感；轉彎靈敏度以各自的巡航速度為準，手感不變 */
+const 速 = { 常: { 巡: 56, 燃: 86, 減: 36, 加: 24, 煞: 26 }, 巨: { 巡: 76, 燃: 138, 減: 42, 加: 52, 煞: 44 } };
 const baseFov = () => clamp(2 * Math.atan(Math.tan(29 * DEG) / aspect) / DEG, 62, 78); /* 總監看圖修正第 4 項：直向上限 78、橫向 62 */
 let keys = new Set(), sfx = {}, opt = {}, nid = 1, invertY = false, bot = false, god = false;
 let waveI = 0, queue = [], fireT = 0, mslT = 0, flrT = 0, mslEdge = false, flrEdge = false, side = 1;
@@ -256,12 +258,12 @@ function updPlayer(dt, I) {
   /* 速度三段：減速／巡航／後燃；爬升稍降、俯衝稍增，不會失速 */
   p.burner = I.ab && !I.brk; p.brake = I.brk;
   p.throttle += ((p.burner ? 1 : p.brake ? 0.3 : 0.62) - p.throttle) * Math.min(1, dt * 3);
-  const vt = (p.burner ? 86 : p.brake ? 36 : 56) - Math.sin(p.pitch) * 10;
-  p.spd += clamp(vt - p.spd, -26 * dt, (p.burner ? 24 : 14) * dt); p.spd = Math.max(32, p.spd);
+  const V = BOSS ? 速.巨 : 速.常, vt = (p.burner ? V.燃 : p.brake ? V.減 : V.巡) - Math.sin(p.pitch) * 10;
+  p.spd += clamp(vt - p.spd, -V.煞 * dt, (p.burner ? V.加 : 14) * dt); p.spd = Math.max(32, p.spd);
   const agi = J.agi * (p.brake ? 1.12 : p.burner ? 0.9 : 1); /* 減速時轉彎較急 */
   /* 左右＝傾斜並轉彎，上下＝俯仰；放手自動回正 */
   let ix = I.x, iy = I.y, auto = false;
-  const rc = Math.hypot(p.x, p.z);
+  const r0 = Math.hypot(p.x, p.z), rc = r0 + (BOSS ? Math.max(0, (p.x * p.vx + p.z * p.vz) / (r0 || 1)) * Math.max(0, 1 - 56 / p.spd) * 2.2 : 0); /* 巨人關飛得快：往外衝越快越早轉回，不會貼著邊界滑行 */
   h.warn.out = rc > R_FIELD ? 1 : rc > R_FIELD - 120 ? 0.5 : 0;
   if (rc > R_FIELD) { /* 離戰區太遠：自動轉回中心 */
     const dy = wrap(yawTo(-p.x, -p.z) - p.yaw), k = clamp((rc - R_FIELD) / 150, 0.35, 1);
@@ -271,7 +273,7 @@ function updPlayer(dt, I) {
   const ease = (v, t) => v + (t - v) * (1 - Math.exp(-dt * (Math.abs(t) < Math.abs(v) || t * v < 0 ? 22 : 9)));
   let slow = 1; /* 準心靠近前置量點時只降低靈敏度（方便微調），絕不自己把機頭拉走 */
   if (h.lead && !auto) { const a = angTo(PB.f, h.lead[0] - p.x, h.lead[1] - p.y, h.lead[2] - p.z); slow = 0.55 + 0.45 * Math.max(clamp((a / DEG - 2) / 5, 0, 1), clamp((Math.hypot(ix, iy) - 0.55) / 0.35, 0, 1)); } /* 大幅推桿不減速，甩頭不受影響 */
-  const YR = 0.76 * agi * (0.7 + 0.3 * clamp(56 / p.spd, 0.6, 1.4));
+  const YR = 0.76 * agi * (0.7 + 0.3 * clamp(V.巡 / p.spd, 0.6, 1.4));
   yawV = ease(yawV, -curve(ix) * YR * (auto ? 1 : slow * sens));
   const yawR = yawV; p.yaw = wrap(p.yaw + yawR * dt);
   p.roll += (clamp(yawR / YR, -1, 1) * 42 * DEG - p.roll) * (1 - Math.exp(-dt * 4));
@@ -282,7 +284,7 @@ function updPlayer(dt, I) {
   h.warn.low = p.y < floor + 25 && vy < 4 ? 1 : 0;
   if (p.y < floor) { const k = clamp((floor - p.y) / 30, 0.3, 1); pr = Math.max(pr, (14 * DEG - p.pitch) * 3 * k + 1.4 * k); auto = true; }
   h.warn.high = p.y > Y_MAX ? 1 : 0;
-  if (p.y > Y_MAX) pr = Math.min(pr, (-8 * DEG - p.pitch) * 2);
+  if (p.y + (BOSS ? Math.max(0, vy - 49) * 0.7 : 0) > Y_MAX) pr = Math.min(pr, (-8 * DEG - p.pitch) * 2);
   p.pitch = clamp(p.pitch + pr * dt, -62 * DEG, 62 * DEG);
   setQ(p.q, p.pitch, p.yaw, p.roll); basis(p, PB);
   p.vx = PB.f[0] * p.spd; p.vy = PB.f[1] * p.spd; p.vz = PB.f[2] * p.spd;
@@ -290,11 +292,12 @@ function updPlayer(dt, I) {
   if (bumpT > 0) bumpT -= dt; if (TER) updTerrain(dt, x0, y0, z0);
   const rr2 = Math.hypot(p.x, p.z); if (rr2 > R_FIELD + 300) { p.x *= (R_FIELD + 300) / rr2; p.z *= (R_FIELD + 300) / rr2; }
   if (p.y > Y_MAX + 40) p.y = Y_MAX + 40;
+  if (BOSS && rr2 > R_FIELD + 300 && dt > 0) { p.vx = (p.x - x0) / dt; p.vz = (p.z - z0) / dt; } /* 碰到外圈：速度線跟實際移動一致 */
   /* G 值：轉彎與俯仰的角速度 */
-  const gT = 1 + Math.min(1, Math.abs(yawR) / YR) ** 2 * 4.9 + Math.abs(pr) * 3.2 * (p.spd / 56);
+  const gT = 1 + Math.min(1, Math.abs(yawR) / YR) ** 2 * 4.9 + Math.abs(pr) * 3.2 * (p.spd / V.巡);
   p.g += (clamp(gT, -1, 9) - p.g) * Math.min(1, dt * 4);
   p.shake = clamp((p.burner ? 0.35 : 0) + Math.max(0, p.g - 4) * 0.08 + flashHurt, 0, 1);
-  const f0 = baseFov(); p.fov += ((p.burner ? f0 + 6 : f0) - p.fov) * Math.min(1, dt * 2);
+  const f0 = baseFov(); p.fov += (Math.min(92, f0 + clamp((p.spd - V.巡) / (V.燃 - V.巡), -0.3, 1) * 13) - p.fov) * Math.min(1, dt * 3.5); /* 越快視野越寬、減速略收窄：速度感 */
   if (p.inv > 0) p.inv -= dt;
   flashHurt = Math.max(0, flashHurt - dt * 2);
   /* 撞海 */
@@ -303,7 +306,7 @@ function updPlayer(dt, I) {
   if (!TER && state.items.length && !state.end && p.alive) pickItems(26);
   /* 警告音 */
   if (h.warn.low && (pullT -= dt) <= 0) { pullT = 0.8; call('pullUp'); }
-  call('engine', p.throttle, p.burner);
+  call('engine', p.throttle, p.burner, clamp(p.spd / 140, 0, 1));
 }
 
 /* 第六批：撞到巨人身體：受傷並彈開（同一次碰撞只算一次傷害） */
@@ -669,12 +672,13 @@ function updMissiles(dt) {
     let T = null;
     if (m.flare) { T = state.flares.find(f => f.id === m.flare) || null; if (!T) { m.flare = 0; m.tgt = 0; } }
     else if (m.tgt === -1) T = p.alive ? p : null; else if (m.tgt) T = foeById(m.tgt);
+    const 追我 = m.tgt === -1 && !m.flare; let 甩 = false;
     m.v = Math.min(m.vmax, m.v + 60 * dt);
     const sp = Math.hypot(m.vx, m.vy, m.vz) || 1; let fx = m.vx / sp, fy = m.vy / sp, fz = m.vz / sp;
     if (T && m.age > 0.15) {
       const t = Math.min(2, dist3(m, T) / Math.max(60, m.v)), tx = T.x + (T.vx || 0) * t * 0.6 - m.x, ty = T.y + (T.vy || 0) * t * 0.6 - m.y, tz = T.z + (T.vz || 0) * t * 0.6 - m.z;
       const d = Math.hypot(tx, ty, tz) || 1, a = Math.acos(clamp((fx * tx + fy * ty + fz * tz) / d, -1, 1));
-      if (a > (m.own ? 75 : 62) * DEG) { if (m.tgt === -1 && !m.flare) radio('飛彈已甩開'); m.tgt = 0; m.flare = 0; } /* 目標跑出尋標器視野：失去追蹤 */
+      if (a > (m.own ? 75 : 62) * DEG) { if (追我) 甩 = dist3(m, p) > 12; if (!追我 || 甩) { m.tgt = 0; m.flare = 0; } /* 已貼身：不再轉向，但照原方向飛完，碰到仍算命中 */ } /* 目標跑出尋標器視野：失去追蹤 */
       else { const k = Math.min(1, m.turn * dt / Math.max(a, 1e-4)); fx += (tx / d - fx) * k; fy += (ty / d - fy) * k; fz += (tz / d - fz) * k; const n = Math.hypot(fx, fy, fz) || 1; fx /= n; fy /= n; fz /= n; }
     }
     m.vx = fx * m.v; m.vy = fy * m.v; m.vz = fz * m.v;
@@ -686,7 +690,8 @@ function updMissiles(dt) {
       const T = 敵[f.type], big = T.r >= 9, pHit = big || f.type === 'drone' ? 1 : f.ai === 'evade' ? (T.ace ? 0.4 : 0.55) : 0.85;
       if (f.id === m.tgt && rnd() > pHit) { m.miss = 1; m.tgt = 0; m.life = Math.min(m.life, 0.5); if (T.ace) radio('王牌機閃過飛彈'); break; }
       damage(f, m.dmg * (big ? 1.4 : 1), m.x, m.y, m.z); boom = true; break; } } }
-    else if (p.alive && m.tgt === -1 && segD2(ox, oy, oz, m.x - ox, m.y - oy, m.z - oz, p.x, p.y, p.z) < 3.6 * 3.6) { hurt(m.dmg, m.x, m.y, m.z, 'msl'); boom = true; }
+    else if (p.alive && 追我 && segD2(ox + p.vx * dt, oy + p.vy * dt, oz + p.vz * dt, m.x - ox - p.vx * dt, m.y - oy - p.vy * dt, m.z - oz - p.vz * dt, p.x, p.y, p.z) < 3.6 * 3.6) /* 用雙方這一步的相對軌跡判斷 */ { hurt(m.dmg, m.x, m.y, m.z, 'msl'); boom = true; }
+    if (甩 && !boom) radio('飛彈已甩開');
     if (m.flare && T && dist3(m, T) < 5) boom = true;
     if (!boom && m.own && BOSS && BOSS.撞([ox, oy, oz], [m.x, m.y, m.z], 1)) boom = true; /* 打在裝甲上：爆炸但不扣血 */
     if (!boom && TER && (m.own || m.age > 0.3) && 實心(TER, m.x, m.y, m.z)) { boom = true; if (!m.own && m.tgt === -1) radio('山壁擋下飛彈！'); }
@@ -1029,7 +1034,7 @@ let bound = null;
 function bindControls(doc) {
   if (bound) return; const $ = id => doc.getElementById(id); const stick = $('ckStick'), knob = $('ckKnob'); if (!stick) return;
   let sid = null, c0x = 0, c0y = 0; const cand = new Map(), clears = []; /* cand：第二指先放上搖桿時的候補 */
-  const R = () => stick.getBoundingClientRect(), set = (x, y) => { const r = R(), rad = r.width / 2; let dx = x - c0x, dy = y - c0y; const d = Math.hypot(dx, dy); if (d > rad) { dx *= rad / d; dy *= rad / d; } touch.x = dx / rad; touch.y = -dy / rad; knob.style.transform = 'translate(' + dx.toFixed(0) + 'px,' + dy.toFixed(0) + 'px)'; };
+  const R = () => stick.getBoundingClientRect(), set = (x, y) => { const r = R(), rad = r.width * 0.42; /* 圓圈放大後，推到底的距離略短於圓圈半徑，拇指不用伸太遠 */ let dx = x - c0x, dy = y - c0y; const d = Math.hypot(dx, dy); if (d > rad) { dx *= rad / d; dy *= rad / d; } touch.x = dx / rad; touch.y = -dy / rad; knob.style.transform = 'translate(' + dx.toFixed(0) + 'px,' + dy.toFixed(0) + 'px)'; };
   const reset = () => { sid = null; touch.x = touch.y = 0; knob.style.transform = ''; };
   const take = (id, x, y) => { sid = id; const r = R(); c0x = r.left + r.width / 2; c0y = r.top + r.height / 2; if (Math.hypot(x - c0x, y - c0y) < r.width * 0.25) { c0x = x; c0y = y; } /* 手指落在中間附近：以落點為中心，不會一碰就偏 */ set(x, y); };
   stick.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); try { stick.setPointerCapture(e.pointerId); } catch (err) { /* */ } if (sid !== null) cand.set(e.pointerId, [e.clientX, e.clientY]); else take(e.pointerId, e.clientX, e.clientY); });
