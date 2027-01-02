@@ -1,8 +1,8 @@
 /* 天際戰機：玩法主程式（ES module）
    建立並更新 window.G（規格見 交接.md），載入 畫面3D.js；失敗時改用內建 2D 備用畫面。 */
-import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270101233901';
-import { 音效 } from './音效.js?v=20270101233901';
-import { 成長, 強化卡, 搭配, 卡 as 卡表, 難度表 } from './成長.js?v=20270101233901';
+import { 關卡, 機型, 敵機名稱 } from './關卡.js?v=20270102084226';
+import { 音效 } from './音效.js?v=20270102084226';
+import { 成長, 強化卡, 搭配, 卡 as 卡表, 難度表 } from './成長.js?v=20270102084226';
 
 const FW = 720, FH = 960, DT = 1 / 60, MAX_EB = 220, MAX_PB = 320;
 const qs = new URLSearchParams(location.search);
@@ -1253,7 +1253,7 @@ const ckSfx = {
 };
 const ckMenuOpen = () => !$('scrCk').classList.contains('hidden');
 function ensureCk() {
-  if (!ckLoad) ckLoad = within(import('./座艙.js?v=20270101233901' + (ckModTries ? '?r=' + ckModTries : '')), 15000, '駕駛艙模組沒有回應').then(m => { if (!CK) { CK = m.座艙; CK.bindControls(document); CK.setAspect(vw / Math.max(1, vh)); } }).catch(err => { ckLoad = null; ckModTries++; throw err; }); /* L03：逾時或失敗不記住，下次換網址重試 */
+  if (!ckLoad) ckLoad = within(import('./座艙.js?v=20270102084226' + (ckModTries ? '?r=' + ckModTries : '')), 15000, '駕駛艙模組沒有回應').then(m => { if (!CK) { CK = m.座艙; CK.bindControls(document); CK.setAspect(vw / Math.max(1, vh)); } }).catch(err => { ckLoad = null; ckModTries++; throw err; }); /* L03：逾時或失敗不記住，下次換網址重試 */
   return ckLoad.then(() => booted).then(ensureView);
 }
 /* 3D 座艙畫面：只有開機後確定沒有 3D（?2d 或 WebGL 失敗）才直接用備用畫面；
@@ -1265,7 +1265,7 @@ function ensureView() {
     try {
       let sh = null; for (let i = 0; i < 600 && !(sh = R3D.shared && R3D.shared()); i++) await new Promise(r => setTimeout(r, 100));
       if (!sh) throw new Error('3D 共用資源逾時');
-      if (!CKV) CKV = await within(import('./座艙畫面.js?v=20270101233901' + (ckTries ? '?r=' + ckTries : '')), 15000, '座艙畫面沒有回應');
+      if (!CKV) CKV = await within(import('./座艙畫面.js?v=20270102084226' + (ckTries ? '?r=' + ckTries : '')), 15000, '座艙畫面沒有回應');
       CKV.init(sh); CKVok = true;
     } catch (err) { ckTries++; CKV = null; CKVok = false; console.warn('座艙畫面暫時無法使用，這次用備用畫面，下次進入再試：', err && err.message); }
     finally { ckViewP = null; }
@@ -1273,6 +1273,7 @@ function ensureView() {
   return ckViewP;
 }
 let ckInv = false; try { ckInv = localStorage.getItem('sky-ck-invert') === '1'; } catch (e) { /* 無痕模式 */ }
+let ckSens = 1; try { ckSens = [0.7, 1, 1.35].find(v => v === +localStorage.getItem('sky-ck-sens')) || 1; } catch (e) { /* 無痕模式 */ }
 function ckPick() { /* 座機與難度：和出擊同一套解鎖規則 */
   const s = 成長.設定(), u = 成長.解鎖狀態();
   const jet = okJet(s.機型) && u.座機[s.機型] && u.座機[s.機型].開 ? s.機型 : 'f16';
@@ -1298,7 +1299,7 @@ async function ckMenu() {
     b.addEventListener('click', e => { e.preventDefault(); ckStart(i); });
     d.append(h, b, p, q); L.append(d);
   });
-  $('ckInv').checked = ckInv;
+  $('ckInv').checked = ckInv; $('ckSens').value = String(ckSens);
   showScr('scrCk'); const f = L.querySelector('button'); if (f) f.focus();
 }
 async function ckStart(task, o = {}) {
@@ -1313,7 +1314,7 @@ async function ckStart(task, o = {}) {
   if (!S.ck) S.ck = { task, done: false, fresh: true };
   Object.assign(S.ck, { task, done: false, bot: !!o.bot, god: !!o.god, res: null, r: null, notes: null });
   G.player.jet = jet;
-  CK.setAspect(vw / Math.max(1, vh));
+  CK.setAspect(vw / Math.max(1, vh)); CK.sens = ckSens;
   CK.start({ task, diff: d, jet, 機型: 機型[jet], 升級: 成長.機型升級(jet), keys, sfx: ckSfx, invert: ckInv, bot: !!o.bot, god: !!o.god, seed: o.seed });
   if (CKVok) { try { CKV.enter(CK.state); ckEntered = true; } catch (err) { console.error('座艙畫面 enter 失敗，改用備用畫面', err); ck離3D(); CKVok = false; } }
   else ck離3D();
@@ -1451,6 +1452,7 @@ tap('ceMenu', () => { toTitle(); ckMenu(); });
 tap('ceTitle', toTitle);
 tap('ckPause', togglePause);
 tap('ckMute', () => { 音效.toggle(); syncMute(); });
+$('ckSens').addEventListener('change', e => { ckSens = +e.target.value || 1; try { localStorage.setItem('sky-ck-sens', String(ckSens)); } catch (err) { /* */ } if (CK) CK.sens = ckSens; });
 $('ckInv').addEventListener('change', e => { ckInv = !!e.target.checked; try { localStorage.setItem('sky-ck-invert', ckInv ? '1' : '0'); } catch (err) { /* */ } if (CK) CK.invert = ckInv; });
 $('scrCk').addEventListener('touchmove', e => e.stopPropagation(), { passive: true }); /* 任務清單可捲動 */
 $('scrCk').addEventListener('keydown', e => { if (e.code === 'Escape') { e.stopPropagation(); ckNav++; showScr('scrTitle'); } });
@@ -1732,7 +1734,7 @@ function setProgress(p) {
 const within = (p, ms, msg) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error(msg), { hang: true })), ms); })]).finally(() => clearTimeout(t)); };
 /* 網路不穩時重試 3 次（每次最多等 15 秒）；明確失敗才自動重新整理一次，都不行才改 2D */
 async function load3D() {
-  const src = './畫面3D.js?v=20270101233901', KEY = 'sky_reload';
+  const src = './畫面3D.js?v=20270102084226', KEY = 'sky_reload';
   for (let i = 0; ; i++) {
     try {
       const m = await within(import(src + (i ? (src.includes('?') ? '&' : '?') + 'r=' + i : '')), 15000, '3D 模組沒有回應');

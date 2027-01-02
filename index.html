@@ -391,6 +391,7 @@ b { font-size: 22px; font-weight: 600; }
 .ckitem .btn { grid-row: 1 / span 3; grid-column: 2; min-height: 56px; min-width: 96px; font-size: 17px; letter-spacing: .15em; }
 .ckitem .done { color: #ffd25a; }
 .ckopt { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; }
+.ckopt select { min-height: 40px; font-size: 15px; padding: 0 10px; background: rgba(18, 20, 22, .8); color: var(--g); border: 1px solid var(--g2); }
 .ckopt input { width: 24px; height: 24px; accent-color: #5dff9a; }
 #ck { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
 #ckTop { position: absolute; top: calc(var(--sat) + 6px); right: calc(var(--sar) + 8px); display: flex; gap: 6px; pointer-events: auto; }
@@ -518,6 +519,7 @@ body.ck-on #toasts { display: none; }
       <p id="ckSel" class="lbl sm"></p>
       <div id="ckList" class="cklist"></div>
       <label class="ckopt"><input id="ckInv" type="checkbox"> 上下反轉（按上＝機頭朝下）</label>
+        <label class="ckopt">轉向靈敏度 <select id="ckSens"><option value="0.7">低・慢而穩</option><option value="1">中</option><option value="1.35">高・轉得快</option></select></label>
       <p class="lbl sm hint">左下搖桿飛行・右下按鈕開火｜鍵盤：方向鍵／WASD、空白鍵機砲、F 飛彈、Shift 後燃、Q 減速、C 熱焰彈、P 暫停</p>
     </div>
   </section>
@@ -633,7 +635,7 @@ body.ck-on #toasts { display: none; }
   window.skyRetry = function () { try { sessionStorage.removeItem('sky_boot'); sessionStorage.removeItem('sky_reload'); } catch (e) {} location.reload(); };
 })();
 </script>
-<script type="module" src="遊戲.js?v=20270101233901" onload="skyOK('遊戲')" onerror="skyFail()"></script>
-<script type="module" src="機庫.js?v=20270101233901" onload="skyOK('機庫')" onerror="skyFail()"></script>
+<script type="module" src="遊戲.js?v=20270102084226" onload="skyOK('遊戲')" onerror="skyFail()"></script>
+<script type="module" src="機庫.js?v=20270102084226" onload="skyOK('機庫')" onerror="skyFail()"></script>
 </body>
 </html>

@@ -135,7 +135,7 @@ function start(o = {}) {
   Object.assign(p, { jet: o.jet || 'f16', x: 0, y: 220, z: 900, yaw: 0, pitch: 0, roll: 0, spd: 55, throttle: 0.6, burner: false, brake: false, g: 1,
     maxHp: 100 + 15 * J.armor, inv: 2, firing: false, alive: true, fov: baseFov(), shake: 0, dmg: 0, msl: 60, flr: J.flr, gun: 1500 });
   p.hp = p.maxHp; setQ(p.q, 0, 0, 0); basis(p, PB); p.vx = 0; p.vy = 0; p.vz = -p.spd;
-  waveI = 0; queue.length = 0; flrRe = 20; reGunF = false; gunRe = 0; mslRe = 25; frozen = null; latch.msl = latch.flr = -9;
+  yawV = pitV = keyX = keyY = 0; waveI = 0; queue.length = 0; flrRe = 20; reGunF = false; gunRe = 0; mslRe = 25; frozen = null; latch.msl = latch.flr = -9;
   noise = o.noise && o.noise.deg >= 0 ? { deg: +o.noise.deg, delay: Math.max(0, o.noise.delay | 0), s: (o.noise.seed >>> 0) || 7 } : null; nzT = 0; nzY = nzP = 0; nzQ.length = 0; fireT = 0; mslT = 0; flrT = 0; mslEdge = flrEdge = false; beepT = alarmT = pullT = 0; lockedOnce = 0; atkT = 0; endT = 0; flashHurt = 0; lastLockId = 0;
   radio(T.開場); nextWave();
   call('engine', 0.6, false);
@@ -175,12 +175,15 @@ function spawn(type, x, z, o = {}) {
 }
 
 /* ───────── 玩家 ───────── */
-function readInput() {
-  let x = touch.x, y = touch.y;
-  if (keys.has('ArrowLeft') || keys.has('KeyA')) x -= 1;
-  if (keys.has('ArrowRight') || keys.has('KeyD')) x += 1;
-  if (keys.has('ArrowUp') || keys.has('KeyW')) y += 1;
-  if (keys.has('ArrowDown') || keys.has('KeyS')) y -= 1;
+let yawV = 0, pitV = 0, sens = 1, keyX = 0, keyY = 0;
+const DZ = 0.07; /* 中央死區；曲線讓小幅推桿更細 */
+const uncurve = v => { const a = Math.abs(v); return a < 0.004 ? 0 : Math.sign(v) * (DZ + (1 - DZ) * (-0.4 + Math.sqrt(0.16 + 2.4 * a)) / 1.2); }; /* 曲線的反函數：給 bot 用，輸出＝想要的轉速比例 */
+const curve = v => { const a = Math.abs(v); if (a <= DZ) return 0; const t = Math.min(1, (a - DZ) / (1 - DZ)); return Math.sign(v) * (0.4 * t + 0.6 * t * t); };
+function readInput(dt) {
+  const kx = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0), ky = (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0) - (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0);
+  const ramp = (v, k) => !k ? 0 : k * Math.min(1, Math.max(0.35, v * k) + dt * 2.2); /* 鍵盤：輕點＝微調，按住 0.3 秒到全速；放開立刻歸零 */
+  keyX = ramp(keyX, kx); keyY = ramp(keyY, ky);
+  let x = touch.x + keyX, y = touch.y + keyY;
   if (invertY) y = -y;
   return { x: clamp(x, -1, 1), y: clamp(y, -1, 1), gun: touch.gun || keys.has('Space'), msl: touch.msl || keys.has('KeyF'), ab: touch.ab || keys.has('ShiftLeft') || keys.has('ShiftRight'),
     flr: touch.flr || keys.has('KeyC'), brk: touch.brk || keys.has('KeyQ') || keys.has('KeyX') };
@@ -202,12 +205,16 @@ function updPlayer(dt, I) {
     const dy = wrap(yawTo(-p.x, -p.z) - p.yaw), k = clamp((rc - R_FIELD) / 150, 0.35, 1);
     ix = ix * (1 - k) + clamp(-dy * 2, -1, 1) * k; auto = true;
   }
-  const rollT = -ix * 72 * DEG;
-  p.roll += (rollT - p.roll) * Math.min(1, dt * (Math.abs(ix) > 0.05 ? 3.2 : 2.4));
-  const yawR = Math.sin(p.roll) * 0.78 * agi * (0.7 + 0.3 * clamp(56 / p.spd, 0.6, 1.4));
-  p.yaw = wrap(p.yaw + yawR * dt);
-  let pr = iy * 0.95 * agi;
-  if (Math.abs(iy) < 0.05) pr = -p.pitch * 0.9; /* 放手：機頭慢慢回到水平 */
+  /* 第五批操控：搖桿直接指揮機頭轉速，放手約 0.1 秒停住、停在哪就瞄哪；傾斜只是外觀，不再帶著機頭滑行 */
+  const ease = (v, t) => v + (t - v) * (1 - Math.exp(-dt * (Math.abs(t) < Math.abs(v) || t * v < 0 ? 22 : 9)));
+  let slow = 1; /* 準心靠近前置量點時只降低靈敏度（方便微調），絕不自己把機頭拉走 */
+  if (h.lead && !auto) { const a = angTo(PB.f, h.lead[0] - p.x, h.lead[1] - p.y, h.lead[2] - p.z); slow = 0.55 + 0.45 * Math.max(clamp((a / DEG - 2) / 5, 0, 1), clamp((Math.hypot(ix, iy) - 0.55) / 0.35, 0, 1)); } /* 大幅推桿不減速，甩頭不受影響 */
+  const YR = 0.76 * agi * (0.7 + 0.3 * clamp(56 / p.spd, 0.6, 1.4));
+  yawV = ease(yawV, -curve(ix) * YR * (auto ? 1 : slow * sens));
+  const yawR = yawV; p.yaw = wrap(p.yaw + yawR * dt);
+  p.roll += (clamp(yawR / YR, -1, 1) * 42 * DEG - p.roll) * (1 - Math.exp(-dt * 4));
+  pitV = ease(pitV, curve(iy) * 0.95 * agi * slow * sens);
+  let pr = pitV; /* 放手：維持目前的俯仰，不自動回平 */
   /* 太低：自動拉起；太高：壓回 */
   const vy = Math.sin(p.pitch) * p.spd, floor = 34 + Math.max(0, -vy) * 1.1;
   h.warn.low = p.y < floor + 25 && vy < 4 ? 1 : 0;
@@ -215,21 +222,13 @@ function updPlayer(dt, I) {
   h.warn.high = p.y > Y_MAX ? 1 : 0;
   if (p.y > Y_MAX) pr = Math.min(pr, (-8 * DEG - p.pitch) * 2);
   p.pitch = clamp(p.pitch + pr * dt, -62 * DEG, 62 * DEG);
-  /* 輔助瞄準：前置量點在準心附近、玩家沒大幅操作時，機頭輕微吸附 */
-  if (h.lead && !auto && Math.abs(I.x) < 0.35 && Math.abs(I.y) < 0.35) {
-    const L = h.lead, dx = L[0] - p.x, dy = L[1] - p.y, dz = L[2] - p.z, a = angTo(PB.f, dx, dy, dz);
-    if (a < 3.5 * DEG && a > 0.1 * DEG) {
-      const dyaw = wrap(yawTo(dx, dz) - p.yaw), dp = Math.atan2(dy, Math.hypot(dx, dz)) - p.pitch, k = 0.9 * dt;
-      p.yaw = wrap(p.yaw + clamp(dyaw, -k * 0.3, k * 0.3)); p.pitch += clamp(dp, -k * 0.3, k * 0.3);
-    }
-  }
   setQ(p.q, p.pitch, p.yaw, p.roll); basis(p, PB);
   p.vx = PB.f[0] * p.spd; p.vy = PB.f[1] * p.spd; p.vz = PB.f[2] * p.spd;
   p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
   const rr2 = Math.hypot(p.x, p.z); if (rr2 > R_FIELD + 300) { p.x *= (R_FIELD + 300) / rr2; p.z *= (R_FIELD + 300) / rr2; }
   if (p.y > Y_MAX + 40) p.y = Y_MAX + 40;
   /* G 值：轉彎與俯仰的角速度 */
-  const gT = 1 + Math.abs(yawR) / (0.78 * J.agi) * 5.2 * Math.abs(Math.sin(p.roll)) + Math.abs(pr) * 3.2 * (p.spd / 56);
+  const gT = 1 + Math.min(1, Math.abs(yawR) / YR) ** 2 * 4.9 + Math.abs(pr) * 3.2 * (p.spd / 56);
   p.g += (clamp(gT, -1, 9) - p.g) * Math.min(1, dt * 4);
   p.shake = clamp((p.burner ? 0.35 : 0) + Math.max(0, p.g - 4) * 0.08 + flashHurt, 0, 1);
   const f0 = baseFov(); p.fov += ((p.burner ? f0 + 6 : f0) - p.fov) * Math.min(1, dt * 2);
@@ -546,7 +545,7 @@ function result() {
 function step(dt) {
   if (state.mode !== 'play') return;
   state.t += dt;
-  const I = bot ? botInput(dt) : readInput();
+  const I = bot ? botInput(dt) : readInput(dt);
   updPlayer(dt, I);
   updLock(dt);
   updWeapons(dt, I);
@@ -585,7 +584,7 @@ function botInput(dt) {
   }
   const dh = Math.hypot(dx, dz), d = Math.hypot(dx, dy, dz);
   const dyaw = wrap(yawTo(dx, dz) - p.yaw), dp = Math.atan2(dy, dh) - p.pitch;
-  I.x = clamp(-dyaw * 2.2, -1, 1); I.y = clamp(dp * 3, -1, 1);
+  I.x = uncurve(clamp(-dyaw * 2.6, -1, 1)); I.y = uncurve(clamp(dp * 3, -1, 1));
   if (p.y < 90) I.y = 1; if (p.y > 460) I.y = -0.5;
   const a = angTo(PB.f, dx, dy, dz);
   I.gun = !!T && d < 330 && a < 3 * DEG;
@@ -756,7 +755,7 @@ function bindControls(doc) {
   let sid = null, c0x = 0, c0y = 0;
   const R = () => stick.getBoundingClientRect(), set = (x, y) => { const r = R(), rad = r.width / 2; let dx = x - c0x, dy = y - c0y; const d = Math.hypot(dx, dy); if (d > rad) { dx *= rad / d; dy *= rad / d; } touch.x = dx / rad; touch.y = -dy / rad; knob.style.transform = 'translate(' + dx.toFixed(0) + 'px,' + dy.toFixed(0) + 'px)'; };
   const reset = () => { sid = null; touch.x = touch.y = 0; knob.style.transform = ''; };
-  stick.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (sid !== null) return; sid = e.pointerId; const r = R(); c0x = r.left + r.width / 2; c0y = r.top + r.height / 2; try { stick.setPointerCapture(sid); } catch (err) { /* */ } set(e.clientX, e.clientY); });
+  stick.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (sid !== null) return; sid = e.pointerId; const r = R(); c0x = r.left + r.width / 2; c0y = r.top + r.height / 2; if (Math.hypot(e.clientX - c0x, e.clientY - c0y) < r.width * 0.25) { c0x = e.clientX; c0y = e.clientY; } /* 手指落在中間附近：以落點為中心，不會一碰就偏 */ try { stick.setPointerCapture(sid); } catch (err) { /* */ } set(e.clientX, e.clientY); });
   stick.addEventListener('pointermove', e => { if (e.pointerId === sid) set(e.clientX, e.clientY); });
   const up = e => { if (e.pointerId === sid) reset(); }; stick.addEventListener('pointerup', up); stick.addEventListener('pointercancel', up); stick.addEventListener('lostpointercapture', up);
   const hold = (id, k) => { const b = $(id); if (!b) return; const ids = new Set(); const on = e => { e.preventDefault(); e.stopPropagation(); ids.add(e.pointerId); touch[k] = true; if (k in latch) { latch[k] = state.t; latchPid[k] = e.pointerId; } b.classList.add('on'); try { b.setPointerCapture(e.pointerId); } catch (err) { /* */ } };
@@ -772,6 +771,7 @@ export const 座艙 = {
   setAspect(a) { if (a > 0.2 && a < 5) aspect = a; },
   press(k) { if (k in latch && state.mode === 'play') { latch[k] = state.t; latchPid[k] = null; } }, /* L07：鍵盤按下 F／C 時呼叫 */
   get invert() { return invertY; }, set invert(v) { invertY = !!v; },
+  get sens() { return sens; }, set sens(v) { sens = clamp(+v || 1, 0.5, 1.6); },
   get bot() { return bot; }, set bot(v) { bot = !!v; }, get god() { return god; }, set god(v) { god = !!v; },
   pause() { if (state.mode === 'play') { state.mode = 'pause'; call('engine', null); releaseInput(); } },
   resume() { if (state.mode === 'pause' && !state.result) state.mode = 'play'; },
